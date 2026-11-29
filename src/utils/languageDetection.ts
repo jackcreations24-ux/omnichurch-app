@@ -643,3 +643,272 @@ export function getLanguageDisplayName(lang: Language, uiLang: Language = 'ht'):
   };
   return names[lang]?.[uiLang] || lang.toUpperCase();
 }
+
+const COUNTRY_NAMES_LOCALIZED: Record<string, Record<Language, string>> = {
+  HT: { ht: 'Ayiti', fr: 'Haïti', en: 'Haiti', es: 'Haití' },
+  DO: {
+    ht: 'Repiblik Dominiken',
+    fr: 'République Dominicaine',
+    en: 'Dominican Republic',
+    es: 'República Dominicana',
+  },
+  US: {
+    ht: 'Etazini (USA)',
+    fr: 'États-Unis (USA)',
+    en: 'United States (USA)',
+    es: 'Estados Unidos (EE.UU.)',
+  },
+  CA: { ht: 'Kanada', fr: 'Canada', en: 'Canada', es: 'Canadá' },
+  CA_FR: { ht: 'Kanada', fr: 'Canada', en: 'Canada', es: 'Canadá' },
+  FR: { ht: 'Frans', fr: 'France', en: 'France', es: 'Francia' },
+  ES: { ht: 'Espay', fr: 'Espagne', en: 'Spain', es: 'España' },
+  MX: { ht: 'Meksik', fr: 'Mexique', en: 'Mexico', es: 'México' },
+  CL: { ht: 'Chili', fr: 'Chili', en: 'Chile', es: 'Chile' },
+  BR: { ht: 'Brezil', fr: 'Brésil', en: 'Brazil', es: 'Brasil' },
+  CO: { ht: 'Kolonbi', fr: 'Colombie', en: 'Colombia', es: 'Colombia' },
+  AR: { ht: 'Ajantin', fr: 'Argentine', en: 'Argentina', es: 'Argentina' },
+  PE: { ht: 'Pewou', fr: 'Pérou', en: 'Peru', es: 'Perú' },
+  VE: { ht: 'Venezwela', fr: 'Venezuela', en: 'Venezuela', es: 'Venezuela' },
+  EC: { ht: 'Ekwatè', fr: 'Équateur', en: 'Ecuador', es: 'Ecuador' },
+  PA: { ht: 'Panama', fr: 'Panama', en: 'Panama', es: 'Panamá' },
+  CR: { ht: 'Kosta Rika', fr: 'Costa Rica', en: 'Costa Rica', es: 'Costa Rica' },
+  CU: { ht: 'Kiba', fr: 'Cuba', en: 'Cuba', es: 'Cuba' },
+  PR: { ht: 'Pòtoriko', fr: 'Porto Rico', en: 'Puerto Rico', es: 'Puerto Rico' },
+  JM: { ht: 'Jamayik', fr: 'Jamaïque', en: 'Jamaica', es: 'Jamaica' },
+  BS: { ht: 'Bahamas', fr: 'Bahamas', en: 'Bahamas', es: 'Bahamas' },
+  GP: { ht: 'Gwadloup', fr: 'Guadeloupe', en: 'Guadeloupe', es: 'Guadalupe' },
+  MQ: { ht: 'Matinik', fr: 'Martinique', en: 'Martinique', es: 'Martinica' },
+  GF: { ht: 'Giyàn Fransèz', fr: 'Guyane Française', en: 'French Guiana', es: 'Guayana Francesa' },
+  BE: { ht: 'Bèljik', fr: 'Belgique', en: 'Belgium', es: 'Bélgica' },
+  GB: { ht: 'Wayòm Ini (UK)', fr: 'Royaume-Uni', en: 'United Kingdom', es: 'Reino Unido' },
+};
+
+function normalizeLangKey(language?: Language | string | null): Language {
+  const clean = String(language || 'ht').trim().toLowerCase();
+  if (clean === 'fr' || clean === 'en' || clean === 'es') return clean;
+  return 'ht';
+}
+
+export function getCountryNameFromCode(
+  countryCode?: string | null,
+  language: Language | string = 'ht'
+): string {
+  const lang = normalizeLangKey(language);
+  const cleanCode = (countryCode || '').trim().toUpperCase();
+  const normalizedCode = cleanCode === 'CA_FR' ? 'CA' : cleanCode;
+  if (normalizedCode && COUNTRY_NAMES_LOCALIZED[normalizedCode]) {
+    return (
+      COUNTRY_NAMES_LOCALIZED[normalizedCode][lang] ||
+      COUNTRY_NAMES_LOCALIZED[normalizedCode].ht
+    );
+  }
+  if (normalizedCode && /^[A-Z]{2}$/.test(normalizedCode) && typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+    try {
+      const locale = lang === 'ht' ? 'fr' : lang;
+      const dn = new Intl.DisplayNames([locale, 'en'], { type: 'region' });
+      const resolved = dn.of(normalizedCode);
+      if (resolved && resolved !== normalizedCode) {
+        return resolved;
+      }
+    } catch {
+      // ignore Intl errors
+    }
+  }
+  return COUNTRY_NAMES_LOCALIZED.HT[lang] || 'Ayiti';
+}
+
+export function getCityHintFromTimeZone(
+  timeZone?: string | null,
+  language: Language | string = 'ht'
+): string {
+  const lang = normalizeLangKey(language);
+  const tz = (timeZone || '').trim();
+  if (!tz || !tz.includes('/')) return '';
+  if (tz === 'America/Port-au-Prince') {
+    return lang === 'fr' || lang === 'en' ? 'Port-au-Prince' : 'Pòtoprens';
+  }
+  if (tz === 'America/Santo_Domingo') {
+    return 'Santo Domingo';
+  }
+  const parts = tz.split('/');
+  const rawCity = (parts[parts.length - 1] || '').replace(/_/g, ' ').trim();
+  if (!rawCity || rawCity === 'Eastern' || rawCity === 'Central' || rawCity === 'Mountain' || rawCity === 'Pacific') {
+    return '';
+  }
+  return rawCity;
+}
+
+export function getDetectedChurchCountrySync(language: Language | string = 'ht'): {
+  countryCode: string;
+  countryName: string;
+  cityHint: string;
+  formattedDefaultCity: string;
+  defaultLocationLabel: string;
+} {
+  const lang = normalizeLangKey(language);
+  const ctx = getDeviceDetectionContext();
+  const tzCountry = getCountryFromTimeZone(ctx.timeZone || undefined);
+  const rawCode = (ctx.geoCountryCode || tzCountry || 'HT').trim().toUpperCase();
+  const countryCode = rawCode === 'CA_FR' ? 'CA' : rawCode;
+  const countryName = getCountryNameFromCode(countryCode, lang);
+  const cityHint = getCityHintFromTimeZone(ctx.timeZone, lang);
+  const formattedDefaultCity = cityHint ? `${cityHint}, ${countryName}` : countryName;
+  return {
+    countryCode,
+    countryName,
+    cityHint,
+    formattedDefaultCity,
+    defaultLocationLabel: formattedDefaultCity,
+  };
+}
+
+/**
+ * Ensures a church location/city string includes the automatically detected country name
+ * whenever no country is present or when the value is empty.
+ */
+export function formatChurchLocationWithDetectedCountry(
+  rawCity?: string | null,
+  language: Language | string = 'ht',
+  explicitCountryCodeOrName?: string | null
+): string {
+  const lang = normalizeLangKey(language);
+  const detected = getDetectedChurchCountrySync(lang);
+  const explicitRaw = (explicitCountryCodeOrName || '').trim();
+  const countryName = explicitRaw
+    ? /^[A-Za-z]{2}(_FR)?$/.test(explicitRaw)
+      ? getCountryNameFromCode(explicitRaw, lang)
+      : explicitRaw
+    : detected.countryName;
+
+  const trimmed = (rawCity || '').trim();
+  if (!trimmed) {
+    return detected.formattedDefaultCity || countryName;
+  }
+
+  const lower = trimmed.toLowerCase();
+  // Check if any known country name or abbreviation is already inside the string
+  const knownCountryTokens = [
+    countryName.toLowerCase(),
+    'ayiti',
+    'haïti',
+    'haiti',
+    'haití',
+    'repiblik dominiken',
+    'república dominicana',
+    'republica dominicana',
+    'dominican republic',
+    'république dominicaine',
+    'rep. dom',
+    'r.d.',
+    'usa',
+    'etazini',
+    'estados unidos',
+    'united states',
+    'états-unis',
+    'ee.uu',
+    'kanada',
+    'canada',
+    'canadá',
+    'frans',
+    'france',
+    'francia',
+    'espay',
+    'españa',
+    'spain',
+    'espagne',
+    'chili',
+    'chile',
+    'brezil',
+    'brasil',
+    'brazil',
+    'brésil',
+    'meksik',
+    'méxico',
+    'mexico',
+    'mexique',
+  ];
+
+  if (knownCountryTokens.some((token) => token && lower.includes(token))) {
+    return trimmed;
+  }
+
+  return `${trimmed}, ${countryName}`;
+}
+
+export async function detectChurchLocationWithGpsOrNetworkAsync(
+  language: Language | string = 'ht'
+): Promise<{
+  countryCode: string;
+  countryName: string;
+  city?: string;
+  formattedLocation: string;
+}> {
+  const lang = normalizeLangKey(language);
+  const geoCode = await detectGeoCountryAsync();
+  const syncFallback = getDetectedChurchCountrySync(lang);
+  const resolvedCode = (geoCode || syncFallback.countryCode || 'HT').trim().toUpperCase();
+  const resolvedCountryName = getCountryNameFromCode(resolvedCode, lang);
+
+  if (
+    typeof navigator !== 'undefined' &&
+    'geolocation' in navigator &&
+    typeof fetch === 'function'
+  ) {
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: false,
+          timeout: 3500,
+          maximumAge: 600000,
+        });
+      });
+      const { latitude, longitude } = pos.coords;
+      const locale = lang === 'ht' ? 'fr' : lang;
+      const res = await fetch(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+          String(latitude)
+        )}&longitude=${encodeURIComponent(String(longitude))}&localityLanguage=${encodeURIComponent(
+          locale
+        )}`
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          city?: string;
+          locality?: string;
+          principalSubdivision?: string;
+          countryCode?: string;
+          countryName?: string;
+        };
+        const cCode = (data.countryCode || resolvedCode).trim().toUpperCase();
+        if (/^[A-Z]{2}$/.test(cCode)) {
+          setCachedGeoCountry(cCode);
+        }
+        const cName = getCountryNameFromCode(cCode, lang) || data.countryName || resolvedCountryName;
+        const cityPart = (data.city || data.locality || data.principalSubdivision || '').trim();
+        const formattedLocation = cityPart ? `${cityPart}, ${cName}` : cName;
+        return {
+          countryCode: cCode,
+          countryName: cName,
+          city: cityPart || undefined,
+          formattedLocation,
+        };
+      }
+    } catch {
+      // Fallback gracefully to timezone + IP geo detection if GPS permission denied or offline
+    }
+  }
+
+  const cityPart = syncFallback.cityHint;
+  const formattedLocation = cityPart
+    ? `${cityPart}, ${resolvedCountryName}`
+    : resolvedCountryName;
+
+  return {
+    countryCode: resolvedCode,
+    countryName: resolvedCountryName,
+    city: cityPart || undefined,
+    formattedLocation,
+  };
+}
+
+

@@ -1641,52 +1641,11 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
           </div>
         )}
 
-        {/* SECURITY NOTE & LEGAL LINKS */}
+        {/* SECURITY NOTE */}
         <div className="mt-4 text-center space-y-1.5">
           <p className="text-[11px] text-slate-500">
             {text.securityNote}
           </p>
-          {(onOpenPrivacyPolicy || onOpenTermsOfService) && (
-            <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400">
-              {onOpenPrivacyPolicy && (
-                <button
-                  type="button"
-                  id="login-privacy-link"
-                  onClick={onOpenPrivacyPolicy}
-                  className="text-slate-400 hover:text-white underline underline-offset-2 cursor-pointer bg-transparent border-0 p-0"
-                >
-                  {language === 'es'
-                    ? 'Política de Privacidad'
-                    : language === 'en'
-                    ? 'Privacy Policy'
-                    : language === 'fr'
-                    ? 'Politique de Confidentialité'
-                    : 'Politik Konfidansyalite'}
-                </button>
-              )}
-              {onOpenPrivacyPolicy && onOpenTermsOfService && (
-                <span className="text-slate-600" aria-hidden="true">
-                  •
-                </span>
-              )}
-              {onOpenTermsOfService && (
-                <button
-                  type="button"
-                  id="login-terms-link"
-                  onClick={onOpenTermsOfService}
-                  className="text-slate-400 hover:text-white underline underline-offset-2 cursor-pointer bg-transparent border-0 p-0"
-                >
-                  {language === 'es'
-                    ? 'Términos de Servicio'
-                    : language === 'en'
-                    ? 'Terms of Service'
-                    : language === 'fr'
-                    ? 'Conditions d’Utilisation'
-                    : 'Kondisyon Itilizasyon'}
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </div>

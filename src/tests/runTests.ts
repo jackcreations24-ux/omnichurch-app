@@ -5533,6 +5533,48 @@ IER-DUP01,Dezyèm Manm,50933334444,CH001
   });
 
   // -----------------------------------------------------------------
+  // SUITE 53: Automatic Church Position & Country Name Detection
+  // -----------------------------------------------------------------
+  console.log('\n--- SUITE 53: Automatic Church Position & Country Name Detection ---');
+
+  await runTest('getCountryNameFromCode and formatChurchLocationWithDetectedCountry append localized country name without duplicating', async () => {
+    const {
+      getCountryNameFromCode,
+      formatChurchLocationWithDetectedCountry,
+      getDetectedChurchCountrySync,
+    } = await import('../utils/languageDetection');
+
+    assert(getCountryNameFromCode('HT', 'ht') === 'Ayiti', 'HT in Kreyòl resolves to Ayiti');
+    assert(getCountryNameFromCode('HT', 'fr') === 'Haïti', 'HT in French resolves to Haïti');
+    assert(getCountryNameFromCode('DO', 'es') === 'República Dominicana', 'DO in Spanish resolves to República Dominicana');
+    assert(getCountryNameFromCode('US', 'en').includes('United States'), 'US in English resolves to United States');
+
+    // Appends detected country when only city is present
+    assert(
+      formatChurchLocationWithDetectedCountry('Pòtoprens', 'ht', 'Ayiti') === 'Pòtoprens, Ayiti',
+      'Appends Ayiti when city is Pòtoprens'
+    );
+    assert(
+      formatChurchLocationWithDetectedCountry('Miami', 'en', 'United States') === 'Miami, United States',
+      'Appends United States when city is Miami'
+    );
+
+    // Does NOT duplicate when country name is already present in any language
+    assert(
+      formatChurchLocationWithDetectedCountry('Pòtoprens, Ayiti', 'ht', 'Ayiti') === 'Pòtoprens, Ayiti',
+      'Does not duplicate Ayiti when already present'
+    );
+    assert(
+      formatChurchLocationWithDetectedCountry('Santo Domingo, Rep. Dom.', 'es', 'República Dominicana') ===
+        'Santo Domingo, Rep. Dom.',
+      'Does not duplicate Dominican Republic when Rep. Dom. is already present'
+    );
+
+    const detected = getDetectedChurchCountrySync('ht');
+    assert(Boolean(detected.countryCode && detected.countryName), 'getDetectedChurchCountrySync returns valid countryCode and countryName');
+  });
+
+  // -----------------------------------------------------------------
   // FINAL REPORT
   // -----------------------------------------------------------------
   console.log('\n======================================================');

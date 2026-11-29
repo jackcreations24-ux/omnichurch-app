@@ -24,6 +24,11 @@ import {
 } from "../../utils/storage";
 import { isSuperDeveloperEmail } from "../../utils/cryptoSecurity";
 import { OmniChurchLogo } from "../common/OmniChurchLogo";
+import {
+  getDetectedChurchCountrySync,
+  formatChurchLocationWithDetectedCountry,
+  detectGeoCountryAsync,
+} from "../../utils/languageDetection";
 
 interface CreateChurchModalProps {
   isOpen: boolean;
@@ -57,7 +62,7 @@ export const CreateChurchModal: React.FC<CreateChurchModalProps> = ({
     name: "",
     code: "",
     pastor: "",
-    city: isEs ? "Santo Domingo" : isEn ? "Miami, FL" : isFr ? "Port-au-Prince" : "Pòtoprens",
+    city: getDetectedChurchCountrySync(language).formattedDefaultCity,
     address: "",
     phone: "",
     email: hasLiveReusableAuthUser ? googleUser?.email || "" : "",
@@ -94,13 +99,23 @@ export const CreateChurchModal: React.FC<CreateChurchModalProps> = ({
       setUseExistingGoogleAccount(canUseLive);
       setFormData((prev) => ({
         ...prev,
+        city: formatChurchLocationWithDetectedCountry(prev.city, language),
         email: prev.email || (canUseLive ? googleUser?.email || "" : ""),
         adminEmail: prev.adminEmail || (canUseLive ? googleUser?.email || "" : ""),
         adminPassword: "",
         confirmPassword: "",
       }));
+      detectGeoCountryAsync()
+        .then((geoCode) => {
+          if (!geoCode) return;
+          setFormData((prev) => ({
+            ...prev,
+            city: formatChurchLocationWithDetectedCountry(prev.city, language, geoCode),
+          }));
+        })
+        .catch(() => {});
     }
-  }, [isOpen, googleUser]);
+  }, [isOpen, googleUser, language]);
 
   if (!isOpen) return null;
 
@@ -411,7 +426,7 @@ export const CreateChurchModal: React.FC<CreateChurchModalProps> = ({
           name,
           code: formData.code.trim().toUpperCase(),
           pastor,
-          city: formData.city.trim(),
+          city: formatChurchLocationWithDetectedCountry(formData.city, language),
           address: formData.address.trim(),
           phone: formData.phone.trim(),
           email: formData.email.trim() || authOwner.email,

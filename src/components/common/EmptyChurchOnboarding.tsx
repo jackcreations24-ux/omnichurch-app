@@ -6,6 +6,11 @@ import {
   syncCreatedChurchToCloudStrict,
 } from '../../utils/storage';
 import { isSuperDeveloperEmail } from '../../utils/cryptoSecurity';
+import {
+  getDetectedChurchCountrySync,
+  formatChurchLocationWithDetectedCountry,
+  detectGeoCountryAsync,
+} from '../../utils/languageDetection';
 import { auth } from '../../lib/firebase';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
@@ -308,18 +313,24 @@ export const EmptyChurchOnboarding: React.FC<EmptyChurchOnboardingProps> = ({
     errCreation: 'Erè pandan kreyasyon legliz la.',
   };
 
-  const [formData, setFormData] = useState({
-    name: '',
-    code: '',
-    pastor: '',
-    address: '',
-    city: labels.defaultCity,
-    phone: '',
-    email: hasLiveReusableAuthUser ? googleUser?.email || '' : '',
-    motto: labels.defaultMotto,
-    adminEmail: hasLiveReusableAuthUser ? googleUser?.email || '' : '',
-    adminPassword: '',
-    confirmPassword: '',
+  const [formData, setFormData] = useState(() => {
+    const initialDetection = getDetectedChurchCountrySync(language);
+    return {
+      name: '',
+      code: '',
+      pastor: '',
+      address: '',
+      city:
+        initialDetection.countryCode !== 'HT'
+          ? initialDetection.defaultLocationLabel
+          : formatChurchLocationWithDetectedCountry(labels.defaultCity, language, initialDetection.countryName),
+      phone: '',
+      email: hasLiveReusableAuthUser ? googleUser?.email || '' : '',
+      motto: labels.defaultMotto,
+      adminEmail: hasLiveReusableAuthUser ? googleUser?.email || '' : '',
+      adminPassword: '',
+      confirmPassword: '',
+    };
   });
 
   const [useExistingGoogleAccount, setUseExistingGoogleAccount] = useState<boolean>(
@@ -346,6 +357,21 @@ export const EmptyChurchOnboarding: React.FC<EmptyChurchOnboardingProps> = ({
       }));
     }
   }, [googleUser]);
+
+  useEffect(() => {
+    let active = true;
+    detectGeoCountryAsync().then((countryCode) => {
+      if (!active || !countryCode) return;
+      const detected = getDetectedChurchCountrySync(language);
+      setFormData((prev) => ({
+        ...prev,
+        city: formatChurchLocationWithDetectedCountry(prev.city, language, detected.countryName),
+      }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [language]);
 
   const handleConnectGoogleOnboarding = async () => {
     setError(null);
@@ -456,7 +482,10 @@ export const EmptyChurchOnboarding: React.FC<EmptyChurchOnboardingProps> = ({
           code: formData.code.trim().toUpperCase(),
           pastor: formData.pastor.trim(),
           address: formData.address.trim() || 'Adrès Prensipal',
-          city: formData.city.trim() || labels.defaultCity,
+          city: formatChurchLocationWithDetectedCountry(
+            formData.city.trim() || labels.defaultCity,
+            language
+          ),
           phone: formData.phone.trim(),
           email: formData.email.trim() || authOwner.email,
           motto: formData.motto.trim() || labels.defaultMotto,

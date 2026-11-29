@@ -118,6 +118,13 @@ import { SignatureDrawModal } from "../common/SignatureDrawModal";
 import { ChurchDonationModal } from "../common/ChurchDonationModal";
 import { ChurchTermsModal } from "../common/ChurchTermsModal";
 import { ChurchLicenseModal } from "../common/ChurchLicenseModal";
+import {
+  getDetectedChurchCountrySync,
+  formatChurchLocationWithDetectedCountry,
+  detectGeoCountryAsync,
+  detectChurchLocationWithGpsOrNetworkAsync,
+  getCountryNameFromCode,
+} from "../../utils/languageDetection";
 
 const getThemeColors = (isEs, isFr, isEn) => [
   { id: "amber", name: isEs ? "Oro Real (Ámbar)" : isFr ? "Or Royal (Ambre)" : isEn ? "Royal Gold (Amber)" : "Lò Wayal (Amber)", bg: "bg-amber-500", text: "text-amber-400", border: "border-amber-400" },
@@ -184,7 +191,13 @@ export const AdminChurchSettings: React.FC<any> = ({
   const [code, setCode] = reactExports.useState(activeChurch.code || "");
   const [pastor, setPastor] = reactExports.useState(activeChurch.pastor || "");
   const [address, setAddress] = reactExports.useState(activeChurch.address || "");
-  const [city, setCity] = reactExports.useState(activeChurch.city || "");
+  const [city, setCity] = reactExports.useState(() =>
+    formatChurchLocationWithDetectedCountry(activeChurch.city, language)
+  );
+  const [detectedCountryInfo, setDetectedCountryInfo] = reactExports.useState(() =>
+    getDetectedChurchCountrySync(language)
+  );
+  const [isDetectingChurchLocation, setIsDetectingChurchLocation] = reactExports.useState(false);
   const [phone, setPhone] = reactExports.useState(activeChurch.phone || "");
   const [email, setEmail] = reactExports.useState(activeChurch.email || "");
   const [website, setWebsite] = reactExports.useState(activeChurch.website || "");
@@ -415,7 +428,9 @@ export const AdminChurchSettings: React.FC<any> = ({
     setCode(activeChurch.code || "");
     setPastor(activeChurch.pastor || "");
     setAddress(activeChurch.address || "");
-    setCity(activeChurch.city || "");
+    const autoFormattedCity = formatChurchLocationWithDetectedCountry(activeChurch.city, language);
+    setCity(autoFormattedCity);
+    setDetectedCountryInfo(getDetectedChurchCountrySync(language));
     setPhone(activeChurch.phone || "");
     setEmail(activeChurch.email || "");
     setWebsite(activeChurch.website || "");
@@ -719,10 +734,68 @@ export const AdminChurchSettings: React.FC<any> = ({
   const [newCode, setNewCode] = reactExports.useState("");
   const [newPastor, setNewPastor] = reactExports.useState("");
   const [newAddress, setNewAddress] = reactExports.useState("");
-  const [newCity, setNewCity] = reactExports.useState(
-    isEs ? "Santo Domingo, Rep. Dom." : isFr ? "Port-au-Prince, Haïti" : isEn ? "Miami, FL, USA" : "Pòtoprens, Ayiti"
+  const [newCity, setNewCity] = reactExports.useState(() =>
+    getDetectedChurchCountrySync(language).formattedDefaultCity
   );
   const [newPhone, setNewPhone] = reactExports.useState("+1 ");
+
+  reactExports.useEffect(() => {
+    let cancelled = false;
+    detectGeoCountryAsync()
+      .then((geoCode) => {
+        if (cancelled) return;
+        const freshInfo = getDetectedChurchCountrySync(language);
+        const resolvedCode = geoCode || freshInfo.countryCode;
+        const resolvedCountryName = getCountryNameFromCode(resolvedCode, language);
+        setDetectedCountryInfo({
+          ...freshInfo,
+          countryCode: resolvedCode,
+          countryName: resolvedCountryName,
+        });
+        setCity((prevCity) =>
+          formatChurchLocationWithDetectedCountry(prevCity || activeChurch.city, language, resolvedCode)
+        );
+        setNewCity((prevNew) =>
+          formatChurchLocationWithDetectedCountry(prevNew, language, resolvedCode)
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChurch.id, language]);
+
+  const handleAutoDetectChurchPosition = async () => {
+    setIsDetectingChurchLocation(true);
+    try {
+      const res = await detectChurchLocationWithGpsOrNetworkAsync(language);
+      setDetectedCountryInfo((prev) => ({
+        ...prev,
+        countryCode: res.countryCode,
+        countryName: res.countryName,
+        formattedDefaultCity: res.formattedLocation,
+      }));
+      const nextCity = res.city
+        ? `${res.city}, ${res.countryName}`
+        : formatChurchLocationWithDetectedCountry(city, language, res.countryCode);
+      setCity(nextCity);
+      toast.success(
+        isEs
+          ? "Ubicación Detectada"
+          : isFr
+          ? "Position Détectée"
+          : isEn
+          ? "Location Detected"
+          : "Pozisyon Detekte ✓",
+        nextCity
+      );
+    } catch {
+      const fallbackCity = formatChurchLocationWithDetectedCountry(city, language);
+      setCity(fallbackCity);
+    } finally {
+      setIsDetectingChurchLocation(false);
+    }
+  };
   const [newEmail, setNewEmail] = reactExports.useState("");
   const [newMotto, setNewMotto] = reactExports.useState("");
   const [newAdminEmail, setNewAdminEmail] = reactExports.useState("");
@@ -909,7 +982,7 @@ export const AdminChurchSettings: React.FC<any> = ({
       code: code.trim().toUpperCase(),
       pastor: pastor.trim(),
       address: address.trim(),
-      city: city.trim(),
+      city: formatChurchLocationWithDetectedCountry(city, language, detectedCountryInfo.countryCode),
       phone: phone.trim(),
       email: email.trim(),
       website: website.trim(),
@@ -1045,7 +1118,7 @@ export const AdminChurchSettings: React.FC<any> = ({
         code: newCode,
         pastor: newPastor,
         address: newAddress,
-        city: newCity,
+        city: formatChurchLocationWithDetectedCountry(newCity, language, detectedCountryInfo.countryCode),
         phone: newPhone,
         email: newEmail || authOwner.email || "",
         motto: newMotto,
@@ -1342,7 +1415,7 @@ export const AdminChurchSettings: React.FC<any> = ({
               /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { className: "text-xs text-slate-400", children: [
                 activeChurch.pastor,
                 " • ",
-                activeChurch.city || (isEs ? "Sede Principal" : isFr ? "Siège Principal" : isEn ? "Main Campus" : "Ayiti")
+                formatChurchLocationWithDetectedCountry(city || activeChurch.city, language, detectedCountryInfo.countryCode)
               ] })
             ] })
           ] })
@@ -1681,14 +1754,36 @@ export const AdminChurchSettings: React.FC<any> = ({
             )
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-slate-300 font-bold block mb-1", children: isEs ? "Ciudad / Provincia / País" : isFr ? "Ville / Département / Pays" : isEn ? "City / State / Country" : "Vil / Depatman / Peyi" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2 mb-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "text-slate-300 font-bold block", children: isEs ? "Ciudad / Provincia / País" : isFr ? "Ville / Département / Pays" : isEn ? "City / State / Country" : "Vil / Depatman / Peyi" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs(
+                "button",
+                {
+                  type: "button",
+                  id: "btn-auto-detect-church-country",
+                  disabled: isDetectingChurchLocation,
+                  onClick: handleAutoDetectChurchPosition,
+                  className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 text-amber-300 text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50",
+                  title: isEs ? "Detectar país y ubicación automáticamente" : isFr ? "Détecter le pays et la position automatiquement" : isEn ? "Auto-detect church position and country" : "Detekte pozisyon legliz la ak non peyi a otomatikman",
+                  children: [
+                    /* @__PURE__ */ jsxRuntimeExports.jsx(MapPin, { className: `w-3 h-3 ${isDetectingChurchLocation ? "animate-bounce" : ""}` }),
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isDetectingChurchLocation ? (isEn ? "Detecting..." : "Ap detekte...") : `${isEs ? "Auto:" : isFr ? "Auto :" : isEn ? "Auto:" : "Oto:"} ${detectedCountryInfo.countryName}` })
+                  ]
+                }
+              )
+            ] }),
             /* @__PURE__ */ jsxRuntimeExports.jsx(
               "input",
               {
                 type: "text",
                 value: city,
                 onChange: (e3) => setCity(e3.target.value),
-                placeholder: isEs ? "ej: Santo Domingo, Rep. Dom." : isFr ? "ex: Port-au-Prince, Haïti" : isEn ? "e.g., Miami, FL, USA" : "eg: Pòtoprens, Lwès, Ayiti",
+                onBlur: () => {
+                  if (!city.trim()) {
+                    setCity(formatChurchLocationWithDetectedCountry("", language, detectedCountryInfo.countryCode));
+                  }
+                },
+                placeholder: isEs ? `ej: Santo Domingo, ${detectedCountryInfo.countryName}` : isFr ? `ex: Port-au-Prince, ${detectedCountryInfo.countryName}` : isEn ? `e.g., Miami, ${detectedCountryInfo.countryName}` : `eg: Pòtoprens, ${detectedCountryInfo.countryName}`,
                 className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
               }
             )
@@ -2405,7 +2500,7 @@ export const AdminChurchSettings: React.FC<any> = ({
                 ] }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("h4", { className: "text-sm font-extrabold leading-tight line-clamp-1", children: c3.name }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: `text-xs mt-1 ${isSelected ? "text-slate-900 font-medium" : "text-slate-400"}`, children: c3.pastor }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: `text-[11px] mt-0.5 ${isSelected ? "text-slate-800" : "text-slate-500"}`, children: c3.city || (isEs ? "Sede" : isFr ? "Siège" : isEn ? "Main Campus" : "Ayiti") })
+                /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: `text-[11px] mt-0.5 ${isSelected ? "text-slate-800" : "text-slate-500"}`, children: formatChurchLocationWithDetectedCountry(c3.city, language, detectedCountryInfo.countryCode) })
               ]
             },
             c3.id
@@ -3366,32 +3461,6 @@ export const AdminChurchSettings: React.FC<any> = ({
             /* @__PURE__ */ jsxRuntimeExports.jsx("strong", { className: "text-white", children: "WebAuthn + Google" })
           ] })
         ] })
-      ] })
-    ] }),
-    (onOpenPrivacyPolicy || onOpenTermsOfService) && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-slate-500", children: isEs ? "Documentos legales oficiales de OmniChurch Pro" : isFr ? "Documents légaux officiels d’OmniChurch Pro" : isEn ? "Official OmniChurch Pro legal documents" : "Dokiman legal ofisyèl OmniChurch Pro" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5", children: [
-        onOpenPrivacyPolicy && /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            id: "admin-settings-privacy-link",
-            onClick: onOpenPrivacyPolicy,
-            className: "text-slate-300 hover:text-white underline underline-offset-2 cursor-pointer bg-transparent border-0 p-0",
-            children: isEs ? "Política de Privacidad" : isFr ? "Politique de Confidentialité" : isEn ? "Privacy Policy" : "Politik Konfidansyalite"
-          }
-        ),
-        onOpenPrivacyPolicy && onOpenTermsOfService && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-slate-600", "aria-hidden": "true", children: "•" }),
-        onOpenTermsOfService && /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "button",
-          {
-            type: "button",
-            id: "admin-settings-terms-link",
-            onClick: onOpenTermsOfService,
-            className: "text-slate-300 hover:text-white underline underline-offset-2 cursor-pointer bg-transparent border-0 p-0",
-            children: isEs ? "Términos de Servicio" : isFr ? "Conditions d’Utilisation" : isEn ? "Terms of Service" : "Kondisyon Itilizasyon"
-          }
-        )
       ] })
     ] }),
     isCreatingNew && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "relative w-full max-w-lg bg-[#1E293B] rounded-3xl shadow-2xl border border-slate-700 overflow-hidden my-auto text-slate-200", children: [
