@@ -51,6 +51,7 @@ import {
   AlertCircle,
   BadgeCheck,
   Share2,
+  FileText,
 } from 'lucide-react';
 import { DevDashboardTab } from './DevDashboardTab';
 import { DevChurchesTab } from './DevChurchesTab';
@@ -65,6 +66,7 @@ import { DevSponsorsTab } from './DevSponsorsTab';
 import { DevModerationTab } from './DevModerationTab';
 import { DevVerificationTab } from './DevVerificationTab';
 import { DevSecurityTab } from './DevSecurityTab';
+import { DevLegalTrustCenterSection } from './DevLegalTrustCenterSection';
 import {
   getAllStoredComments,
   EnrichedStoredComment,
@@ -121,6 +123,7 @@ export const DeveloperEnginePage = ({
     | 'sponsors'
     | 'moderation'
     | 'verification'
+    | 'legal'
     | 'security'
   >(() => {
     try {
@@ -402,6 +405,7 @@ export const DeveloperEnginePage = ({
     sponsorsTab: isEn ? 'Sponsor Partners' : isFr ? 'Partenaires & Sponsors' : isEs ? 'Patrocinadores' : 'Jesyon Sponsò',
     moderationTab: isEn ? 'Feed & Comments' : isFr ? 'Fil & Commentaires' : isEs ? 'Comentarios' : 'Fil & Kòmantè',
     verificationTab: isEn ? 'Member Verification' : isFr ? 'Vérification Membres' : isEs ? 'Verificar Miembros' : 'Verifye Manm',
+    legalTab: isEn ? 'Privacy & Terms (FAQ/Support)' : isFr ? 'Politique & Conditions' : isEs ? 'Privacidad y Términos' : 'Politik & Kondisyon',
     securityTab: isEn ? 'Security & System' : isFr ? 'Sécurité & Système' : isEs ? 'Seguridad y Sistema' : 'Sekirite & Sistèm',
     footerTitle: isEn
       ? `OmniChurch System Administration Panel v${APP_BASE_VERSION}`
@@ -749,6 +753,23 @@ export const DeveloperEnginePage = ({
               {settings.memberVerification?.enabled !== false
                 ? isEn ? 'Active' : 'Aktif'
                 : isEn ? 'Paused' : 'Pòz'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            id="tab-btn-dev-legal"
+            onClick={() => setActiveTab('legal')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer ${
+              activeTab === 'legal'
+                ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
+            }`}
+          >
+            <FileText className="w-4 h-4 text-amber-400" />
+            <span>{navCopy.legalTab}</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-400 font-bold">
+              FAQ + Sipò
             </span>
           </button>
 
@@ -1187,6 +1208,17 @@ export const DeveloperEnginePage = ({
             allChurches={allChurches}
             onUpdateSettings={handleUpdateSettings}
             language={language}
+          />
+        )}
+
+        {/* TAB 8C: LEGAL & TRUST CENTER (PRIVACY, TERMS, 100% HUMAN FAQ, SUPPORT DESK & NAVIGATION) */}
+        {activeTab === 'legal' && (
+          <DevLegalTrustCenterSection
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            language={language}
+            onOpenPrivacyPolicy={onOpenPrivacyPolicy}
+            onOpenTermsOfService={onOpenTermsOfService}
           />
         )}
 

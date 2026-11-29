@@ -1,4 +1,5 @@
-import { Language } from '../../types';
+import { DeveloperLegalConfig, Language } from '../../types';
+import { sanitizeLegalConfig } from '../../utils/legalRoutes';
 
 export interface LegalSectionItem {
   title: string;
@@ -1198,4 +1199,192 @@ export const LEGAL_TRUST_CENTER_EXTRA: Record<Language, LegalTrustCenterLocale> 
     supportPortalLabel: 'Sitio Oficial y Descargas:',
   },
 };
+
+export interface ResolvedLegalTrustCenterView {
+  docType: 'privacy' | 'terms';
+  lang: Language;
+  // Navigation & Section Visibility Flags
+  showStickyNavBar: boolean;
+  showTableOfContents: boolean;
+  showLanguageSwitcher: boolean;
+  showPrintButton: boolean;
+  showHumanSummary: boolean;
+  showFaqSection: boolean;
+  showSupportSection: boolean;
+  // Document Header & Clauses
+  title: string;
+  lastUpdatedLabel: string;
+  lastUpdatedDate: string;
+  effectiveLabel: string;
+  printLabel: string;
+  otherDocLinkLabel: string;
+  footerNote: string;
+  intro: string;
+  sections: LegalSectionItem[];
+  customBodyText: string;
+  // Plain-Language Human Commitment Box
+  humanSummaryHeading: string;
+  humanSummarySub: string;
+  humanPoints: string[];
+  // Interactive FAQ Section
+  faqHeading: string;
+  faqSubtitle: string;
+  expandAllLabel: string;
+  collapseAllLabel: string;
+  faqs: LegalFaqItem[];
+  // Support & Personal Data Rights Center
+  supportEmail: string;
+  supportLeadName: string;
+  supportPortalUrl: string;
+  supportHeading: string;
+  supportSubtitle: string;
+  supportDirectTitle: string;
+  supportDirectDesc: string;
+  supportLeadLabel: string;
+  supportEmailBtn: string;
+  supportCopyEmailBtn: string;
+  supportCopiedEmailLabel: string;
+  supportDataRightsTitle: string;
+  supportDataRightsDesc: string;
+  supportDataRightsSteps: string[];
+  supportDataRequestBtn: string;
+  supportResponseTimeTitle: string;
+  supportResponseTimeDesc: string;
+  supportPortalLabel: string;
+  // Nav & TOC labels
+  navPrivacy: string;
+  navTerms: string;
+  navFaq: string;
+  navSupport: string;
+  tocTitle: string;
+  tocOverview: string;
+  tocFaq: string;
+  tocSupport: string;
+  searchPlaceholder: string;
+  clearSearch: string;
+  noSearchResults: string;
+}
+
+export const resolveLegalTrustCenterView = (
+  docType: 'privacy' | 'terms',
+  language: Language = 'ht',
+  rawConfig?: Partial<DeveloperLegalConfig> | null
+): ResolvedLegalTrustCenterView => {
+  const safeLang: Language =
+    language === 'fr' || language === 'en' || language === 'es' ? language : 'ht';
+  const cfg = sanitizeLegalConfig(rawConfig);
+
+  const baseDoc =
+    docType === 'privacy'
+      ? PRIVACY_DEFAULT_CONTENT[safeLang] || PRIVACY_DEFAULT_CONTENT.ht
+      : TERMS_DEFAULT_CONTENT[safeLang] || TERMS_DEFAULT_CONTENT.ht;
+  const baseExtra = LEGAL_TRUST_CENTER_EXTRA[safeLang] || LEGAL_TRUST_CENTER_EXTRA.ht;
+
+  const docOverride =
+    docType === 'privacy' ? cfg.customPrivacy?.[safeLang] : cfg.customTerms?.[safeLang];
+  const supportOverride = cfg.customSupport?.[safeLang];
+
+  const defaultHumanPoints =
+    docType === 'privacy' ? baseExtra.privacyHumanPoints : baseExtra.termsHumanPoints;
+  const defaultFaqSubtitle =
+    docType === 'privacy' ? baseExtra.faqSubtitlePrivacy : baseExtra.faqSubtitleTerms;
+  const defaultFaqs = docType === 'privacy' ? baseExtra.privacyFaqs : baseExtra.termsFaqs;
+
+  const supportEmail = (cfg.supportEmail || 'charlesjj3186@gmail.com').trim();
+  const supportLeadName = (cfg.supportLeadName || 'Jackson Charles').trim();
+  const supportPortalUrl = (cfg.supportPortalUrl || 'https://omnichurch.download').trim();
+
+  const resolvedLeadLabel =
+    safeLang === 'fr'
+      ? `Responsable Plateforme & Protection des Données : ${supportLeadName}`
+      : safeLang === 'en'
+      ? `Platform Lead & Data Protection Officer: ${supportLeadName}`
+      : safeLang === 'es'
+      ? `Director de Plataforma y Privacidad de Datos: ${supportLeadName}`
+      : `Responsab Platfòm & Konfidansyalite : ${supportLeadName}`;
+
+  const resolvedCopiedLabel =
+    safeLang === 'fr'
+      ? `Adresse copiée : ${supportEmail}`
+      : safeLang === 'en'
+      ? `Copied: ${supportEmail}`
+      : safeLang === 'es'
+      ? `Correo copiado: ${supportEmail}`
+      : `Adrès kopye : ${supportEmail}`;
+
+  return {
+    docType,
+    lang: safeLang,
+    showStickyNavBar: cfg.showStickyNavBar !== false,
+    showTableOfContents: cfg.showTableOfContents !== false,
+    showLanguageSwitcher: cfg.showLanguageSwitcher !== false,
+    showPrintButton: cfg.showPrintButton !== false,
+    showHumanSummary: cfg.showHumanSummary !== false,
+    showFaqSection: cfg.showFaqSection !== false,
+    showSupportSection: cfg.showSupportSection !== false,
+    title: docOverride?.title?.trim() || baseDoc.title,
+    lastUpdatedLabel: baseDoc.lastUpdatedLabel,
+    lastUpdatedDate: docOverride?.lastUpdatedDate?.trim() || baseDoc.lastUpdatedDate,
+    effectiveLabel: baseDoc.effectiveLabel,
+    printLabel: baseDoc.printLabel,
+    otherDocLinkLabel: baseDoc.otherDocLinkLabel,
+    footerNote: baseDoc.footerNote,
+    intro: baseDoc.intro,
+    sections: baseDoc.sections,
+    customBodyText: docOverride?.content?.trim() || '',
+    humanSummaryHeading:
+      docOverride?.humanSummaryHeading?.trim() || baseExtra.humanSummaryHeading,
+    humanSummarySub: docOverride?.humanSummarySub?.trim() || baseExtra.humanSummarySub,
+    humanPoints:
+      docOverride?.humanPoints && docOverride.humanPoints.length > 0
+        ? docOverride.humanPoints
+        : defaultHumanPoints,
+    faqHeading: docOverride?.faqHeading?.trim() || baseExtra.faqHeading,
+    faqSubtitle: docOverride?.faqSubtitle?.trim() || defaultFaqSubtitle,
+    expandAllLabel: baseExtra.expandAllLabel,
+    collapseAllLabel: baseExtra.collapseAllLabel,
+    faqs:
+      docOverride?.faqs && docOverride.faqs.length > 0 ? docOverride.faqs : defaultFaqs,
+    supportEmail,
+    supportLeadName,
+    supportPortalUrl,
+    supportHeading: supportOverride?.supportHeading?.trim() || baseExtra.supportHeading,
+    supportSubtitle: supportOverride?.supportSubtitle?.trim() || baseExtra.supportSubtitle,
+    supportDirectTitle:
+      supportOverride?.supportDirectTitle?.trim() || baseExtra.supportDirectTitle,
+    supportDirectDesc:
+      supportOverride?.supportDirectDesc?.trim() || baseExtra.supportDirectDesc,
+    supportLeadLabel: resolvedLeadLabel,
+    supportEmailBtn: baseExtra.supportEmailBtn,
+    supportCopyEmailBtn: baseExtra.supportCopyEmailBtn,
+    supportCopiedEmailLabel: resolvedCopiedLabel,
+    supportDataRightsTitle:
+      supportOverride?.supportDataRightsTitle?.trim() || baseExtra.supportDataRightsTitle,
+    supportDataRightsDesc:
+      supportOverride?.supportDataRightsDesc?.trim() || baseExtra.supportDataRightsDesc,
+    supportDataRightsSteps:
+      supportOverride?.supportDataRightsSteps &&
+      supportOverride.supportDataRightsSteps.length > 0
+        ? supportOverride.supportDataRightsSteps
+        : baseExtra.supportDataRightsSteps,
+    supportDataRequestBtn: baseExtra.supportDataRequestBtn,
+    supportResponseTimeTitle:
+      supportOverride?.supportResponseTimeTitle?.trim() || baseExtra.supportResponseTimeTitle,
+    supportResponseTimeDesc:
+      supportOverride?.supportResponseTimeDesc?.trim() || baseExtra.supportResponseTimeDesc,
+    supportPortalLabel: baseExtra.supportPortalLabel,
+    navPrivacy: baseExtra.navPrivacy,
+    navTerms: baseExtra.navTerms,
+    navFaq: baseExtra.navFaq,
+    navSupport: baseExtra.navSupport,
+    tocTitle: baseExtra.tocTitle,
+    tocOverview: baseExtra.tocOverview,
+    tocFaq: docOverride?.faqHeading?.trim() || baseExtra.tocFaq,
+    tocSupport: supportOverride?.supportHeading?.trim() || baseExtra.tocSupport,
+    searchPlaceholder: baseExtra.searchPlaceholder,
+    clearSearch: baseExtra.clearSearch,
+    noSearchResults: baseExtra.noSearchResults,
+  };
+};
+
 

@@ -22,6 +22,9 @@ export type { DevVerificationTabProps } from './DevVerificationTab';
 export { DevSecurityTab } from './DevSecurityTab';
 export type { DevSecurityTabProps } from './DevSecurityTab';
 
+export { DevLegalTrustCenterSection } from './DevLegalTrustCenterSection';
+export type { DevLegalTrustCenterSectionProps } from './DevLegalTrustCenterSection';
+
 export { DevShareAppTab } from './DevShareAppTab';
 export type { DevShareAppTabProps } from './DevShareAppTab';
 

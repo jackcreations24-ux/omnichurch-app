@@ -191,6 +191,7 @@
         "adMob": { "type": "object" },
         "commentModeration": { "type": "object" },
         "memberVerification": { "type": "object" },
+        "legalConfig": { "type": "object" },
         "updatedAt": { "type": "string" },
         "lastUpdated": { "type": "string" }
       }

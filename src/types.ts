@@ -553,18 +553,55 @@ export interface RemoteMemberVerificationConfig {
   lastVerificationPushAt?: string;     // ISO timestamp of last cloud push
 }
 
+export interface LegalFaqCustomItem {
+  question: string;
+  answer: string;
+}
+
 export interface LegalDocCustomText {
   title?: string;
   lastUpdatedDate?: string;
   content?: string;
+  humanSummaryHeading?: string;
+  humanSummarySub?: string;
+  humanPoints?: string[];
+  faqHeading?: string;
+  faqSubtitle?: string;
+  faqs?: LegalFaqCustomItem[];
+}
+
+export interface LegalSupportCustomLocale {
+  supportHeading?: string;
+  supportSubtitle?: string;
+  supportDirectTitle?: string;
+  supportDirectDesc?: string;
+  supportDataRightsTitle?: string;
+  supportDataRightsDesc?: string;
+  supportDataRightsSteps?: string[];
+  supportResponseTimeTitle?: string;
+  supportResponseTimeDesc?: string;
 }
 
 export interface DeveloperLegalConfig {
   officialPrivacyUrl: string;
   officialTermsUrl: string;
   useExternalLinksOnClick?: boolean;
+  // Modern Legal & Trust Center Navigation & Section Controls
+  showStickyNavBar?: boolean;
+  showTableOfContents?: boolean;
+  showLanguageSwitcher?: boolean;
+  showPrintButton?: boolean;
+  showHumanSummary?: boolean;
+  showFaqSection?: boolean;
+  showSupportSection?: boolean;
+  // Global Support & Data Rights Contact Details
+  supportEmail?: string;
+  supportLeadName?: string;
+  supportPortalUrl?: string;
+  // Per-Language Custom Overrides (HT, FR, EN, ES)
   customPrivacy?: Partial<Record<Language, LegalDocCustomText>>;
   customTerms?: Partial<Record<Language, LegalDocCustomText>>;
+  customSupport?: Partial<Record<Language, LegalSupportCustomLocale>>;
   lastLegalUpdatedAt?: string;
 }
 

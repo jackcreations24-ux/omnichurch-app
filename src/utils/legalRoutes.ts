@@ -1,14 +1,35 @@
 import { normalizeSafeHttpUrl } from './safeExternalLink';
-import { DeveloperLegalConfig, Language, LegalDocCustomText } from '../types';
+import {
+  DeveloperLegalConfig,
+  Language,
+  LegalDocCustomText,
+  LegalFaqCustomItem,
+  LegalSupportCustomLocale,
+} from '../types';
 
 export type LegalPageType = 'privacy' | 'terms' | null;
+
+export const DEFAULT_LEGAL_SUPPORT_EMAIL = 'charlesjj3186@gmail.com';
+export const DEFAULT_LEGAL_SUPPORT_LEAD = 'Jackson Charles';
+export const DEFAULT_LEGAL_SUPPORT_PORTAL_URL = 'https://omnichurch.download';
 
 export const DEFAULT_LEGAL_CONFIG: DeveloperLegalConfig = {
   officialPrivacyUrl: '',
   officialTermsUrl: '',
   useExternalLinksOnClick: false,
+  showStickyNavBar: true,
+  showTableOfContents: true,
+  showLanguageSwitcher: true,
+  showPrintButton: true,
+  showHumanSummary: true,
+  showFaqSection: true,
+  showSupportSection: true,
+  supportEmail: DEFAULT_LEGAL_SUPPORT_EMAIL,
+  supportLeadName: DEFAULT_LEGAL_SUPPORT_LEAD,
+  supportPortalUrl: DEFAULT_LEGAL_SUPPORT_PORTAL_URL,
   customPrivacy: {},
   customTerms: {},
+  customSupport: {},
 };
 
 const PRIVACY_ROUTE_SLUGS = new Set([
@@ -136,6 +157,32 @@ export const normalizeOfficialLegalUrl = (rawUrl?: string | null): string => {
 
 const SUPPORTED_LEGAL_LANGUAGES: Language[] = ['ht', 'fr', 'en', 'es'];
 
+const sanitizeStringArray = (rawArr?: unknown): string[] | undefined => {
+  if (!Array.isArray(rawArr)) return undefined;
+  const cleaned = rawArr
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+  return cleaned.length > 0 ? cleaned : undefined;
+};
+
+const sanitizeFaqArray = (rawFaqs?: unknown): LegalFaqCustomItem[] | undefined => {
+  if (!Array.isArray(rawFaqs)) return undefined;
+  const cleaned: LegalFaqCustomItem[] = [];
+  for (const item of rawFaqs) {
+    if (!item || typeof item !== 'object') continue;
+    const q = typeof (item as LegalFaqCustomItem).question === 'string'
+      ? (item as LegalFaqCustomItem).question.trim()
+      : '';
+    const a = typeof (item as LegalFaqCustomItem).answer === 'string'
+      ? (item as LegalFaqCustomItem).answer.trim()
+      : '';
+    if (q && a) {
+      cleaned.push({ question: q, answer: a });
+    }
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+};
+
 const sanitizeCustomTextMap = (
   rawMap?: Partial<Record<Language, LegalDocCustomText>> | null
 ): Partial<Record<Language, LegalDocCustomText>> => {
@@ -149,11 +196,94 @@ const sanitizeCustomTextMap = (
     const lastUpdatedDate =
       typeof entry.lastUpdatedDate === 'string' ? entry.lastUpdatedDate.trim() : '';
     const content = typeof entry.content === 'string' ? entry.content.trim() : '';
-    if (title || lastUpdatedDate || content) {
+    const humanSummaryHeading =
+      typeof entry.humanSummaryHeading === 'string' ? entry.humanSummaryHeading.trim() : '';
+    const humanSummarySub =
+      typeof entry.humanSummarySub === 'string' ? entry.humanSummarySub.trim() : '';
+    const humanPoints = sanitizeStringArray(entry.humanPoints);
+    const faqHeading = typeof entry.faqHeading === 'string' ? entry.faqHeading.trim() : '';
+    const faqSubtitle = typeof entry.faqSubtitle === 'string' ? entry.faqSubtitle.trim() : '';
+    const faqs = sanitizeFaqArray(entry.faqs);
+
+    if (
+      title ||
+      lastUpdatedDate ||
+      content ||
+      humanSummaryHeading ||
+      humanSummarySub ||
+      humanPoints ||
+      faqHeading ||
+      faqSubtitle ||
+      faqs
+    ) {
       result[lang] = {
         ...(title ? { title } : {}),
         ...(lastUpdatedDate ? { lastUpdatedDate } : {}),
         ...(content ? { content } : {}),
+        ...(humanSummaryHeading ? { humanSummaryHeading } : {}),
+        ...(humanSummarySub ? { humanSummarySub } : {}),
+        ...(humanPoints ? { humanPoints } : {}),
+        ...(faqHeading ? { faqHeading } : {}),
+        ...(faqSubtitle ? { faqSubtitle } : {}),
+        ...(faqs ? { faqs } : {}),
+      };
+    }
+  }
+  return result;
+};
+
+const sanitizeCustomSupportMap = (
+  rawMap?: Partial<Record<Language, LegalSupportCustomLocale>> | null
+): Partial<Record<Language, LegalSupportCustomLocale>> => {
+  const result: Partial<Record<Language, LegalSupportCustomLocale>> = {};
+  if (!rawMap || typeof rawMap !== 'object') return result;
+
+  for (const lang of SUPPORTED_LEGAL_LANGUAGES) {
+    const entry = rawMap[lang];
+    if (!entry || typeof entry !== 'object') continue;
+    const supportHeading =
+      typeof entry.supportHeading === 'string' ? entry.supportHeading.trim() : '';
+    const supportSubtitle =
+      typeof entry.supportSubtitle === 'string' ? entry.supportSubtitle.trim() : '';
+    const supportDirectTitle =
+      typeof entry.supportDirectTitle === 'string' ? entry.supportDirectTitle.trim() : '';
+    const supportDirectDesc =
+      typeof entry.supportDirectDesc === 'string' ? entry.supportDirectDesc.trim() : '';
+    const supportDataRightsTitle =
+      typeof entry.supportDataRightsTitle === 'string' ? entry.supportDataRightsTitle.trim() : '';
+    const supportDataRightsDesc =
+      typeof entry.supportDataRightsDesc === 'string' ? entry.supportDataRightsDesc.trim() : '';
+    const supportDataRightsSteps = sanitizeStringArray(entry.supportDataRightsSteps);
+    const supportResponseTimeTitle =
+      typeof entry.supportResponseTimeTitle === 'string'
+        ? entry.supportResponseTimeTitle.trim()
+        : '';
+    const supportResponseTimeDesc =
+      typeof entry.supportResponseTimeDesc === 'string'
+        ? entry.supportResponseTimeDesc.trim()
+        : '';
+
+    if (
+      supportHeading ||
+      supportSubtitle ||
+      supportDirectTitle ||
+      supportDirectDesc ||
+      supportDataRightsTitle ||
+      supportDataRightsDesc ||
+      supportDataRightsSteps ||
+      supportResponseTimeTitle ||
+      supportResponseTimeDesc
+    ) {
+      result[lang] = {
+        ...(supportHeading ? { supportHeading } : {}),
+        ...(supportSubtitle ? { supportSubtitle } : {}),
+        ...(supportDirectTitle ? { supportDirectTitle } : {}),
+        ...(supportDirectDesc ? { supportDirectDesc } : {}),
+        ...(supportDataRightsTitle ? { supportDataRightsTitle } : {}),
+        ...(supportDataRightsDesc ? { supportDataRightsDesc } : {}),
+        ...(supportDataRightsSteps ? { supportDataRightsSteps } : {}),
+        ...(supportResponseTimeTitle ? { supportResponseTimeTitle } : {}),
+        ...(supportResponseTimeDesc ? { supportResponseTimeDesc } : {}),
       };
     }
   }
@@ -165,20 +295,38 @@ export const sanitizeLegalConfig = (
 ): DeveloperLegalConfig => {
   if (!raw || typeof raw !== 'object') {
     return {
-      officialPrivacyUrl: '',
-      officialTermsUrl: '',
-      useExternalLinksOnClick: false,
+      ...DEFAULT_LEGAL_CONFIG,
       customPrivacy: {},
       customTerms: {},
+      customSupport: {},
     };
   }
+
+  const rawEmail = typeof raw.supportEmail === 'string' ? raw.supportEmail.trim() : '';
+  const rawLead = typeof raw.supportLeadName === 'string' ? raw.supportLeadName.trim() : '';
+  const rawPortal = typeof raw.supportPortalUrl === 'string' ? raw.supportPortalUrl.trim() : '';
+  const safePortal = rawPortal ? normalizeSafeHttpUrl(rawPortal) || DEFAULT_LEGAL_SUPPORT_PORTAL_URL : DEFAULT_LEGAL_SUPPORT_PORTAL_URL;
 
   return {
     officialPrivacyUrl: normalizeOfficialLegalUrl(raw.officialPrivacyUrl),
     officialTermsUrl: normalizeOfficialLegalUrl(raw.officialTermsUrl),
     useExternalLinksOnClick: Boolean(raw.useExternalLinksOnClick),
+    showStickyNavBar: typeof raw.showStickyNavBar === 'boolean' ? raw.showStickyNavBar : true,
+    showTableOfContents:
+      typeof raw.showTableOfContents === 'boolean' ? raw.showTableOfContents : true,
+    showLanguageSwitcher:
+      typeof raw.showLanguageSwitcher === 'boolean' ? raw.showLanguageSwitcher : true,
+    showPrintButton: typeof raw.showPrintButton === 'boolean' ? raw.showPrintButton : true,
+    showHumanSummary: typeof raw.showHumanSummary === 'boolean' ? raw.showHumanSummary : true,
+    showFaqSection: typeof raw.showFaqSection === 'boolean' ? raw.showFaqSection : true,
+    showSupportSection:
+      typeof raw.showSupportSection === 'boolean' ? raw.showSupportSection : true,
+    supportEmail: rawEmail || DEFAULT_LEGAL_SUPPORT_EMAIL,
+    supportLeadName: rawLead || DEFAULT_LEGAL_SUPPORT_LEAD,
+    supportPortalUrl: safePortal,
     customPrivacy: sanitizeCustomTextMap(raw.customPrivacy),
     customTerms: sanitizeCustomTextMap(raw.customTerms),
+    customSupport: sanitizeCustomSupportMap(raw.customSupport),
     lastLegalUpdatedAt:
       typeof raw.lastLegalUpdatedAt === 'string' ? raw.lastLegalUpdatedAt : undefined,
   };
