@@ -665,3 +665,537 @@ export const formatLegalLocaleToPlainText = (locale: LegalLocaleContent): string
   }
   return parts.join('\n\n');
 };
+
+export interface LegalFaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface LegalTrustCenterLocale {
+  navPrivacy: string;
+  navTerms: string;
+  navFaq: string;
+  navSupport: string;
+  tocTitle: string;
+  tocOverview: string;
+  tocClauses: string;
+  tocFaq: string;
+  tocSupport: string;
+  searchPlaceholder: string;
+  clearSearch: string;
+  noSearchResults: string;
+  humanSummaryHeading: string;
+  humanSummarySub: string;
+  privacyHumanPoints: string[];
+  termsHumanPoints: string[];
+  faqHeading: string;
+  faqSubtitlePrivacy: string;
+  faqSubtitleTerms: string;
+  expandAllLabel: string;
+  collapseAllLabel: string;
+  privacyFaqs: LegalFaqItem[];
+  termsFaqs: LegalFaqItem[];
+  supportHeading: string;
+  supportSubtitle: string;
+  supportDirectTitle: string;
+  supportDirectDesc: string;
+  supportLeadLabel: string;
+  supportEmailBtn: string;
+  supportCopyEmailBtn: string;
+  supportCopiedEmailLabel: string;
+  supportDataRightsTitle: string;
+  supportDataRightsDesc: string;
+  supportDataRightsSteps: string[];
+  supportDataRequestBtn: string;
+  supportResponseTimeTitle: string;
+  supportResponseTimeDesc: string;
+  supportPortalLabel: string;
+}
+
+export const LEGAL_TRUST_CENTER_EXTRA: Record<Language, LegalTrustCenterLocale> = {
+  ht: {
+    navPrivacy: 'Politik Konfidansyalite',
+    navTerms: 'Kondisyon Itilizasyon',
+    navFaq: 'Kesyon Souvan (FAQ)',
+    navSupport: 'Sipò & Asistans',
+    tocTitle: 'Plan Dokiman an',
+    tocOverview: 'Rezime an Mo Senp',
+    tocClauses: 'Atik Ofisyèl yo',
+    tocFaq: '9. Kesyon yo Poze Souvan (FAQ)',
+    tocSupport: '10. Sant Sipò & Dwa Done',
+    searchPlaceholder: 'Chèche yon sijè, règ oswa kesyon...',
+    clearSearch: 'Efase rechèch la',
+    noSearchResults: 'Pa gen okenn seksyon oswa kesyon ki koresponn ak rechèch ou a.',
+    humanSummaryHeading: 'An Mo Senp : Angajman Nou Anvè Legliz Ou ak Manm Ou yo',
+    humanSummarySub:
+      'Nou ekri dokiman sa a nan yon langaj klè e onèt pou chak pastè, sekretè, dyak, operatè resepsyon ak fidèl konprann egzakteman kijan nou pwoteje kominote w la :',
+    privacyHumanPoints: [
+      'Done legliz ou se pou legliz ou sèlman : Nou pa janm vann, lwe oswa pataje lis manm ou, nimewo telefòn yo oswa prezans yo bay okenn konpayi komèsyal.',
+      'Izolasyon strik ant chak kongregasyon : Yon lòt legliz sou platfòm lan pa ka janm wè anyè manm ou. Sèl lè yon manm montre kat QR li volontèman kòm vizitè nan yon lòt legliz, yo anrejistre prezans vizit li.',
+      'Kontwòl total nan men ou : Ou ka korije pwofil ou, retire foto w, oswa mande sipresyon definitif kont ou nenpòt lè san okenn konplikasyon.',
+    ],
+    termsHumanPoints: [
+      'Yon zouti ki fèt pou sèvis pastoral ak lòd nan legliz la : OmniChurch Pro ede legliz yo jere kat manm QR, prezans nan kilt ak anons ofisyèl nan respè ak transparans.',
+      'Chak legliz dirije pwòp espas pa li : Pastè a ak administratè legliz la responsab pou jere aksè ekip yo (resepsyon, dyak) epi verifye enfòmasyon manm yo.',
+      'Respè ak sekirite pou tout moun : Fòje kat QR, soumèt fo dokiman RNC oswa pibliye mesaj ki manke respè nan espas kominotè a entèdi pou pwoteje diyite chak asanble.',
+    ],
+    faqHeading: '9. Kesyon yo Poze Souvan (FAQ)',
+    faqSubtitlePrivacy:
+      'Repons klè ak dirèk sou fason nou pwoteje enfòmasyon pèsonèl manm yo, biometri aparèy la ak sekirite baz done legliz ou a.',
+    faqSubtitleTerms:
+      'Repons pratik sou fonksyònman espas legliz yo, wòl administratè ak dyak yo, verifikasyon RNC ak règ kominote a.',
+    expandAllLabel: 'Ouvri tout repons yo',
+    collapseAllLabel: 'Fèmen tout',
+    privacyFaqs: [
+      {
+        question: 'Èske yon lòt legliz sou OmniChurch Pro ka wè lis manm legliz pa nou an ?',
+        answer:
+          'Non, jamè. Chak legliz fonksyone nan yon espas done ki totalman izole ak pwòp kle idantifikasyon pa li. Okenn lòt pastè oswa administratè lòt legliz pa gen aksè ak lis manm ou, nimewo telefòn yo oswa istwa prezans yo.',
+      },
+      {
+        question: 'Kisa k ap pase ak anprent dwèt mwen oswa Face ID mwen lè m aktive koneksyon byometrik ?',
+        answer:
+          'Anprent dwèt ou oswa vizaj ou pa janm kite telefòn ou. Sistèm nan itilize pwotokòl sekirite ofisyèl telefòn ou an (WebAuthn / Android Biometrics) ki verifye idantite w anndan chip sekirite aparèy la menm. Sèvè OmniChurch Pro yo pa janm resevwa ni anrejistre okenn imaj byometrik.',
+      },
+      {
+        question: 'Kisa yon moun wè lè li eskane kòd QR ki sou kat manm mwen an ?',
+        answer:
+          'Lè yo eskane kòd QR ou nan pòtay verifikasyon piblik la, sistèm nan montre sèlman enfòmasyon ki konfime kat la valab (non manm lan, matrikil li, legliz li ak estati aktif/verifye li). Kòd PIN sekrè w ak enfòmasyon prive sansib ou yo pa janm parèt sou kat la ni sou paj verifikasyon an.',
+      },
+      {
+        question: 'Ki jan prezans yo anrejistre lè legliz la pa gen entènèt pandan sèvis la ?',
+        answer:
+          'Aplikasyon an anrejistre prezans yo an sekirite nan memwa telefòn oswa òdinatè resepsyon an (offline queue). Dèske aparèy la rekonekte sou entènèt, li voye prezans yo otomatikman nan baz done nwaj legliz la san pèdi okenn enfòmasyon.',
+      },
+      {
+        question: 'Kijan yon manm oswa yon pastè ka mande pou yo efase kont li ak tout done l yo nèt ?',
+        answer:
+          'Yon manm ka mande administratè legliz li efase dosye l nan anyè a, kote sipresyon an aplike touswit sou tout aparèy. Ou kapab tou ekri ekip sipò nou an dirèkteman nan charlesjj3186@gmail.com pou mande sipresyon konplè yon kont manm oswa yon espas legliz antye.',
+      },
+      {
+        question: 'Poukisa yo mande dokiman RNC oswa pyès idantite (CIN/NIF) nan sèten ka ?',
+        answer:
+          'Dokiman RNC a sèvi sèlman pou verifye ke yon legliz egziste legalman anvan nou ba li badj « Legliz Verifye Ofisyèl » la. Menm jan an tou, CIN/NIF yon manm se yon opsyon volontè pou manm ki vle gen badj idantite verifye sou pwofil yo. Dokiman sa yo konsilte sèlman pou verifikasyon epi yo pa janm pibliye piblikman.',
+      },
+    ],
+    termsFaqs: [
+      {
+        question: 'Kiyès ki mèt done manm yo ak istwa prezans ki anrejistre nan aplikasyon an ?',
+        answer:
+          'Se legliz lokal la ki rete sèl mèt tout done manm li yo, rapò prezans li yo ak anons li pibliye yo. OmniChurch Pro bay sèlman platfòm teknolojik la pou ede legliz la jere yo an sekirite.',
+      },
+      {
+        question: 'Ki diferans ki genyen ant wòl Administratè, Dyak ak Operatè Resepsyon ?',
+        answer:
+          'Administratè a (pastè oswa sekretè jeneral) gen kontwòl total sou paramèt legliz la, manm yo ak kat yo. Wòl Dyak la pèmèt kreye sèvis/kilt epi pibliye anons san li pa ka modifye paramèt sansib legliz la. Operatè Resepsyon an gen aksè sèlman pou eskane kat QR epi pran prezans nan pòt legliz la.',
+      },
+      {
+        question: 'Ki diferans ki genyen ant espas gratis la ak yon legliz ki gen lisans aktif ?',
+        answer:
+          'Espas gratis la bay aksè ak zouti esansyèl yo epi li ka afiche kèk anons estanda (AdMob oswa patnè) pou ede peye sèvè yo. Yon legliz ki aktive yon kle lisans ofisyèl jwenn yon espas 100% san piblisite ak sipò priyoritè.',
+      },
+      {
+        question: 'Kisa k ap pase si yon administratè bliye kòd PIN administrasyon legliz la ?',
+        answer:
+          'Administratè prensipal la ka rekonekte avèk kont Google oswa imèl mèt legliz ki te kreye espas la pou debloke konsòl la, oswa kontakte sèvis sipò ofisyèl la pou verifikasyon idantite ak reyinisyalizasyon.',
+      },
+      {
+        question: 'Kijan sistèm modération kòmantè a fonksyone anba anons legliz yo ?',
+        answer:
+          'Pou kenbe yon anbyans respè kretyen, sistèm nan bloke mo ki pa kòrèk otomatikman epi li pèmèt administratè legliz la efase nenpòt kòmantè ki deplase. Yon kont ki kontinye vyole règ respè kominote a apre avètisman ka pèdi dwa pou fè kòmantè.',
+      },
+      {
+        question: 'Èske nou ka itilize OmniChurch Pro sou telefòn Android, iPhone ak òdinatè Windows an menm tan ?',
+        answer:
+          'Wi. Tout chanjman ki fèt sou aplikasyon PC Windows la, sou aplikasyon Android la oswa sou navigatè Web la senkronize an tan reyèl sou menm kont legliz la.',
+      },
+    ],
+    supportHeading: '10. Sant Sipò, Asistans & Dwa sou Done Pèsonèl',
+    supportSubtitle:
+      'Ekip nou an la pou reponn tout kesyon teknik, demann verifikasyon legliz (RNC), oswa demann konsènan konfidansyalite ak sipresyon done.',
+    supportDirectTitle: 'Asistans Dirèk & Sipò Teknik',
+    supportDirectDesc:
+      'Ou se yon pastè, sekretè legliz oswa manm ki bezwen èd ak espas legliz ou a ? Ekri nou dirèkteman; se yon moun reyèl nan ekip enjenyè nou an k ap reponn ou.',
+    supportLeadLabel: 'Responsab Platfòm & Konfidansyalite : Jackson Charles',
+    supportEmailBtn: 'Ekri Ekip Sipò a (Imèl)',
+    supportCopyEmailBtn: 'Kopye Adrès Imèl la',
+    supportCopiedEmailLabel: 'Adrès kopye : charlesjj3186@gmail.com',
+    supportDataRightsTitle: 'Guichet Dwa sou Done (Koreksyon, Ekspòtasyon oswa Sipresyon)',
+    supportDataRightsDesc:
+      'Dapre prensip pwoteksyon done pèsonèl yo, ou gen dwa mande yon kopi enfòmasyon w yo, korije yo, oswa mande pou nou efase kont ou nèt :',
+    supportDataRightsSteps: [
+      'Endike non konplè w, non legliz ou a, ak ID Manm ou (oswa imèl administratè w la).',
+      'Presize si w vle yon koreksyon, yon ekspòtasyon dosye w, oswa sipresyon definitif kont lan.',
+      'Ekip nou an ap trete demann ou an epi voye yon konfimasyon ekri ba ou nan 24 a 48 èdtan ouvrab.',
+    ],
+    supportDataRequestBtn: 'Soumèt yon Demann Done Pèsonèl',
+    supportResponseTimeTitle: 'Delè Repons Garanti',
+    supportResponseTimeDesc:
+      'Nou reponn tout demann sipò ak konfidansyalite nan yon delè mwayen 24 a 48 èdtan ouvrab (Lendi pou rive Samdi).',
+    supportPortalLabel: 'Sit Ofisyèl & Telechajman :',
+  },
+  fr: {
+    navPrivacy: 'Politique de Confidentialité',
+    navTerms: 'Conditions d’Utilisation',
+    navFaq: 'Foire Aux Questions (FAQ)',
+    navSupport: 'Support & Assistance',
+    tocTitle: 'Sommaire du Document',
+    tocOverview: 'Résumé en Langage Clair',
+    tocClauses: 'Articles Officiels',
+    tocFaq: '9. Foire Aux Questions (FAQ)',
+    tocSupport: '10. Centre de Support & Droits',
+    searchPlaceholder: 'Rechercher un sujet, une clause ou une question...',
+    clearSearch: 'Effacer la recherche',
+    noSearchResults: 'Aucune clause ni question ne correspond à votre recherche.',
+    humanSummaryHeading: 'En Termes Simples : Nos Engagements Envers Votre Église',
+    humanSummarySub:
+      'Nous avons rédigé ce document dans un langage humain, clair et transparent afin que chaque pasteur, secrétaire, diacre et fidèle comprenne exactement comment ses données sont protégées :',
+    privacyHumanPoints: [
+      'Vos données appartiennent à votre église : Nous ne vendons, ne louons ni ne cédons jamais l’annuaire de vos membres, leurs numéros de téléphone ou leurs présences à des tiers commerciaux.',
+      'Cloisonnement strict entre assemblées : Aucune autre église inscrite sur la plateforme ne peut consulter votre liste de membres. Seul un scan volontaire en tant que visiteur inter-églises enregistre une visite ponctuelle.',
+      'Maîtrise totale de votre dossier : Chaque membre ou administrateur peut modifier ses informations ou demander la suppression définitive de son compte à tout moment.',
+    ],
+    termsHumanPoints: [
+      'Un outil dédié à la vie ecclésiale : OmniChurch Pro accompagne les congrégations dans la gestion des cartes QR, le suivi des présences aux cultes et la diffusion d’annonces officielles.',
+      'Autonomie de chaque administration locale : Le pasteur et les administrateurs gèrent les accès de leur équipe (accueil, diaconat) et veillent à l’exactitude des informations enregistrées.',
+      'Respect et intégrité : Toute falsification de carte QR, de certificat RNC ou publication contraire à la bienséance chrétienne et aux lois en vigueur est strictement interdite.',
+    ],
+    faqHeading: '9. Foire Aux Questions (FAQ)',
+    faqSubtitlePrivacy:
+      'Réponses concrètes aux questions les plus fréquentes concernant la confidentialité des membres, la biométrie et la sécurité cloud.',
+    faqSubtitleTerms:
+      'Explications pratiques sur la gouvernance des espaces d’église, les rôles (Admin, Diacre, Accueil), la vérification RNC et les licences.',
+    expandAllLabel: 'Tout développer',
+    collapseAllLabel: 'Tout réduire',
+    privacyFaqs: [
+      {
+        question: 'Une autre église utilisant OmniChurch Pro peut-elle voir la liste de nos membres ?',
+        answer:
+          'Non, en aucun cas. Chaque église dispose d’un environnement de données strictement isolé par son identifiant unique. Aucun administrateur d’une autre assemblée ne peut accéder à votre annuaire, vos coordonnées ou vos statistiques de présence.',
+      },
+      {
+        question: 'Où sont stockées mes empreintes digitales ou mon Face ID lors de la connexion biométrique ?',
+        answer:
+          'Vos données biométriques ne quittent jamais votre téléphone ou votre ordinateur. La vérification s’effectue exclusivement dans l’enclave matérielle sécurisée de votre appareil (WebAuthn / Android Biometrics). Nos serveurs ne reçoivent ni ne stockent jamais votre empreinte ou votre visage.',
+      },
+      {
+        question: 'Quelles informations sont visibles lorsqu’on scanne le code QR d’une carte de membre ?',
+        answer:
+          'Le portail public de vérification affiche uniquement les éléments nécessaires pour attester la validité du badge (nom du membre, matricule, église d’appartenance et statut de vérification). Le code PIN personnel et les données privées sensibles ne sont jamais exposés.',
+      },
+      {
+        question: 'Comment fonctionne le pointage des présences si l’église n’a pas de connexion Internet ?',
+        answer:
+          'Les présences scannées hors ligne sont enregistrées localement dans une file sécurisée sur l’appareil d’accueil. Dès le rétablissement de la connexion Internet, elles sont synchronisées automatiquement avec la base cloud de l’église.',
+      },
+      {
+        question: 'Comment demander la suppression complète de mon profil membre ou de notre espace d’église ?',
+        answer:
+          'Un membre peut demander la suppression immédiate de sa fiche auprès de l’administrateur de son église, ou contacter directement notre bureau de protection des données à charlesjj3186@gmail.com pour un effacement définitif sous 24 à 48 heures ouvrées.',
+      },
+      {
+        question: 'Pourquoi un document RNC ou une pièce d’identité (CIN/NIF) peut-il être demandé ?',
+        answer:
+          'Le certificat RNC permet uniquement de vérifier l’existence officielle d’une église afin d’accorder le badge « Église Vérifiée ». De même, la pièce d’identité d’un membre est facultative et sert uniquement à valider son badge officiel. Ces justificatifs ne sont jamais rendus publics.',
+      },
+    ],
+    termsFaqs: [
+      {
+        question: 'Qui est propriétaire des données des membres enregistrées sur la plateforme ?',
+        answer:
+          'Chaque église locale demeure l’unique propriétaire de son fichier de membres, de ses historiques de présence et de ses publications. OmniChurch Pro agit exclusivement en tant qu’hébergeur et prestataire technique.',
+      },
+      {
+        question: 'Quelle est la différence entre les rôles Administrateur, Diacre et Accueil (Réception) ?',
+        answer:
+          'L’Administrateur gère l’ensemble des paramètres, des membres et des cartes. Le Diacre est habilité à programmer des cultes et publier des annonces officielles sans accéder aux données confidentielles des membres. L’agent d’Accueil dispose uniquement du scanner de présence.',
+      },
+      {
+        question: 'Quelle est la différence entre l’espace gratuit et une licence commerciale active ?',
+        answer:
+          'L’espace gratuit offre les fonctionnalités essentielles de gestion et peut afficher des bannières standard (AdMob ou partenaires) pour couvrir les frais serveurs. Une clé de licence active supprime toute publicité et offre un support prioritaire.',
+      },
+      {
+        question: 'Que faire en cas d’oubli du code PIN administrateur de l’église ?',
+        answer:
+          'Le propriétaire de l’espace peut déverrouiller la console via le compte Google ou l’adresse e-mail officielle associée à la création de l’église, ou contacter notre support pour une procédure de vérification et de récupération.',
+      },
+      {
+        question: 'Comment sont modérés les commentaires sous les annonces de l’église ?',
+        answer:
+          'Un filtre automatique bloque les termes inappropriés et l’administrateur de l’église peut supprimer tout commentaire à tout moment. En cas de récidive contraire à l’éthique communautaire, la publication de commentaires est suspendue pour le compte concerné.',
+      },
+      {
+        question: 'Puis-je utiliser simultanément la version PC Windows, l’application Android et le site Web ?',
+        answer:
+          'Oui. Toutes les opérations effectuées sur ordinateur, smartphone ou tablette sont synchronisées en temps réel au sein de l’espace sécurisé de votre église.',
+      },
+    ],
+    supportHeading: '10. Centre de Support, Assistance & Exercice de Vos Droits',
+    supportSubtitle:
+      'Notre équipe d’ingénieurs accompagne les pasteurs, administrateurs et membres pour toute question technique, vérification RNC ou demande liée aux données personnelles.',
+    supportDirectTitle: 'Assistance Directe & Support Technique',
+    supportDirectDesc:
+      'Besoin d’accompagnement pour configurer votre église, vérifier votre dossier RNC ou résoudre un problème de synchronisation ? Contactez directement notre équipe.',
+    supportLeadLabel: 'Responsable Plateforme & Protection des Données : Jackson Charles',
+    supportEmailBtn: 'Contacter le Support par E-mail',
+    supportCopyEmailBtn: 'Copier l’Adresse E-mail',
+    supportCopiedEmailLabel: 'Adresse copiée : charlesjj3186@gmail.com',
+    supportDataRightsTitle: 'Guichet Droits des Données (Accès, Rectification & Suppression)',
+    supportDataRightsDesc:
+      'Vous pouvez exercer à tout moment votre droit d’accès, de rectification, d’exportation ou d’effacement définitif de vos données personnelles :',
+    supportDataRightsSteps: [
+      'Indiquez votre nom complet, le nom de votre église et votre Matricule membre (ou e-mail administrateur).',
+      'Précisez la nature de votre demande (rectification, exportation ou suppression définitive du compte).',
+      'Notre équipe traite chaque demande manuellement et vous adresse une confirmation écrite sous 24 à 48 heures ouvrées.',
+    ],
+    supportDataRequestBtn: 'Envoyer une Demande de Données Personnelles',
+    supportResponseTimeTitle: 'Délai de Traitement Garanti',
+    supportResponseTimeDesc:
+      'Toutes les demandes d’assistance technique et de confidentialité reçoivent une réponse humaine sous 24 à 48 heures ouvrées (lundi au samedi).',
+    supportPortalLabel: 'Portail Officiel & Téléchargements :',
+  },
+  en: {
+    navPrivacy: 'Privacy Policy',
+    navTerms: 'Terms of Service',
+    navFaq: 'Frequently Asked Questions',
+    navSupport: 'Support & Trust Desk',
+    tocTitle: 'Document Contents',
+    tocOverview: 'Plain-Language Summary',
+    tocClauses: 'Official Clauses',
+    tocFaq: '9. Frequently Asked Questions (FAQ)',
+    tocSupport: '10. Support & Data Rights Desk',
+    searchPlaceholder: 'Search clauses, topics, or questions...',
+    clearSearch: 'Clear search',
+    noSearchResults: 'No sections or FAQ items match your search query.',
+    humanSummaryHeading: 'In Plain English: Our Commitments to Your Church & Members',
+    humanSummarySub:
+      'We wrote this document in clear, human language so every pastor, church secretary, deacon, reception volunteer, and member knows exactly where we stand:',
+    privacyHumanPoints: [
+      'Your church records belong strictly to your church: We never sell, rent, or trade your member directory, phone numbers, or attendance logs to advertisers or data brokers.',
+      'Strict multi-church isolation: Other congregations on OmniChurch Pro can never browse or view your members. Cross-church records only occur when a member voluntarily scans their QR badge as a visitor at another church.',
+      'Full control over your data: Any member or church administrator can update their information or request permanent account and record deletion at any time.',
+    ],
+    termsHumanPoints: [
+      'Built specifically for church ministry and order: OmniChurch Pro helps congregations manage QR member ID cards, live service attendance, and official announcements transparently.',
+      'Local church leadership autonomy: Pastors and church administrators control their workspace, authorize staff roles (reception, deacons), and ensure member consent.',
+      'Community integrity & safety: Forging QR badges, submitting falsified RNC documents, or posting abusive content is strictly prohibited to protect every congregation.',
+    ],
+    faqHeading: '9. Frequently Asked Questions (FAQ)',
+    faqSubtitlePrivacy:
+      'Straightforward answers about how member data, device biometrics, QR verification, and cloud security work in practice.',
+    faqSubtitleTerms:
+      'Practical answers regarding church workspace ownership, staff permissions (Admin, Deacon, Reception), RNC verification, and licensing.',
+    expandAllLabel: 'Expand all answers',
+    collapseAllLabel: 'Collapse all',
+    privacyFaqs: [
+      {
+        question: 'Can another church on OmniChurch Pro see our congregation’s member list?',
+        answer:
+          'No, never. Every church operates inside an isolated data partition tied to its unique Church ID. Administrators and members from other churches cannot view your member directory, contact details, or attendance history.',
+      },
+      {
+        question: 'Where are my fingerprint or Face ID scans stored when I enable biometric sign-in?',
+        answer:
+          'Your fingerprint or facial scan never leaves your phone or computer. Biometric authentication happens entirely inside your device’s secure hardware enclave (WebAuthn / Android Biometrics). Our servers never receive or store biometric images.',
+      },
+      {
+        question: 'What information is shown when someone scans a member’s QR ID card?',
+        answer:
+          'Scanning a QR badge on the official verification portal displays only the fields needed to confirm badge authenticity (member name, member ID code, church name, and active/verified status). Secret PIN codes and private sensitive records are never displayed.',
+      },
+      {
+        question: 'How does attendance scanning work if the church loses internet connection during a service?',
+        answer:
+          'Offline scans are safely stored in an encrypted local queue on the reception device. As soon as internet connectivity returns, all queued attendance records automatically sync to your church’s cloud database without data loss.',
+      },
+      {
+        question: 'How can a member or pastor request permanent deletion of their account and data?',
+        answer:
+          'Members can ask their church administrator to delete their profile (which immediately propagates across all synced devices) or email our Data Protection Desk directly at charlesjj3186@gmail.com for permanent removal within 24 to 48 business hours.',
+      },
+      {
+        question: 'Why are RNC church documents or government IDs (CIN/NIF) requested for verification?',
+        answer:
+          'RNC documentation is used solely to confirm that a congregation is a legitimate registered organization before issuing the "Verified Church" badge. Similarly, member government ID verification is optional and used strictly for identity confirmation—never published publicly.',
+      },
+    ],
+    termsFaqs: [
+      {
+        question: 'Who owns the member directory and attendance records stored in OmniChurch Pro?',
+        answer:
+          'Your local church retains 100% ownership of its member records, attendance history, and announcements. OmniChurch Pro acts solely as the technology infrastructure provider.',
+      },
+      {
+        question: 'What is the difference between Administrator, Deacon, and Reception roles?',
+        answer:
+          'The Administrator (pastor or general secretary) manages church settings, members, and ID cards. Deacons can schedule worship services and publish announcements without accessing private member PII. Reception operators are authorized strictly to scan QR badges and record service attendance.',
+      },
+      {
+        question: 'What is the difference between a free workspace and an active commercial license?',
+        answer:
+          'Free workspaces provide core church management features and may display standard advertisements (AdMob or verified sponsors) to help cover cloud hosting costs. Activating an official license removes all advertisements and unlocks priority support.',
+      },
+      {
+        question: 'What happens if a church administrator forgets their admin console PIN?',
+        answer:
+          'The registered church owner can unlock or reset access using the verified Google account or owner email linked to the church workspace, or contact our support desk for identity verification and recovery.',
+      },
+      {
+        question: 'How does comment moderation work on church announcements?',
+        answer:
+          'Automated filters block inappropriate language, and church administrators can remove any comment immediately. Accounts that repeatedly violate community standards after warnings are restricted from posting comments.',
+      },
+      {
+        question: 'Can our team use the Windows desktop app, Android mobile app, and Web portal at the same time?',
+        answer:
+          'Yes. Changes made on the Windows PC application, Android app, or web browser synchronize in real time across your church workspace.',
+      },
+    ],
+    supportHeading: '10. Support Center, Assistance & Personal Data Rights Desk',
+    supportSubtitle:
+      'Our engineering and privacy team is available to assist pastors, church administrators, and members with technical questions, RNC church verification, or data privacy requests.',
+    supportDirectTitle: 'Direct Human Support & Technical Assistance',
+    supportDirectDesc:
+      'Need help setting up your church workspace, verifying your RNC documentation, or resolving an account question? Reach out directly to our engineering team.',
+    supportLeadLabel: 'Platform Lead & Data Protection Officer: Jackson Charles',
+    supportEmailBtn: 'Email Support Team',
+    supportCopyEmailBtn: 'Copy Email Address',
+    supportCopiedEmailLabel: 'Copied: charlesjj3186@gmail.com',
+    supportDataRightsTitle: 'Personal Data Rights Desk (Access, Correction & Deletion)',
+    supportDataRightsDesc:
+      'You may exercise your right to inspect, correct, export, or permanently delete your personal data or church workspace at any time:',
+    supportDataRightsSteps: [
+      'Include your full name, church name, and Member ID (or administrator email address).',
+      'Specify whether you are requesting a record correction, data export, or complete account deletion.',
+      'Our team reviews every request personally and sends written confirmation within 24 to 48 business hours.',
+    ],
+    supportDataRequestBtn: 'Submit a Personal Data Request',
+    supportResponseTimeTitle: 'Guaranteed Response Window',
+    supportResponseTimeDesc:
+      'All technical support and privacy requests receive a direct human response within 24 to 48 business hours (Monday through Saturday).',
+    supportPortalLabel: 'Official Portal & Downloads:',
+  },
+  es: {
+    navPrivacy: 'Política de Privacidad',
+    navTerms: 'Términos de Servicio',
+    navFaq: 'Preguntas Frecuentes (FAQ)',
+    navSupport: 'Soporte y Asistencia',
+    tocTitle: 'Contenido del Documento',
+    tocOverview: 'Resumen en Lenguaje Claro',
+    tocClauses: 'Cláusulas Oficiales',
+    tocFaq: '9. Preguntas Frecuentes (FAQ)',
+    tocSupport: '10. Centro de Soporte y Derechos',
+    searchPlaceholder: 'Buscar un tema, cláusula o pregunta...',
+    clearSearch: 'Limpiar búsqueda',
+    noSearchResults: 'Ninguna sección o pregunta coincide con su búsqueda.',
+    humanSummaryHeading: 'En Palabras Sencillas: Nuestro Compromiso con su Iglesia',
+    humanSummarySub:
+      'Hemos redactado este documento con un lenguaje humano, directo y transparente para que cada pastor, secretario, diácono y miembro comprenda cómo protegemos a su congregación:',
+    privacyHumanPoints: [
+      'Los datos de su iglesia pertenecen exclusivamente a su iglesia: Nunca vendemos, alquilamos ni compartimos su directorio de miembros, teléfonos ni asistencias con empresas publicitarias.',
+      'Aislamiento estricto entre congregaciones: Ninguna otra iglesia en la plataforma puede ver su lista de miembros. Solo cuando un miembro presenta voluntariamente su carné QR como visitante en otra iglesia se registra su visita.',
+      'Control total sobre su información: Cualquier miembro o administrador puede corregir sus datos o solicitar la eliminación definitiva de su cuenta en cualquier momento.',
+    ],
+    termsHumanPoints: [
+      'Diseñado para el servicio pastoral y el orden eclesiástico: OmniChurch Pro facilita la gestión de carnés QR, asistencias a cultos y anuncios oficiales con total transparencia.',
+      'Autonomía de cada liderazgo local: El pastor y los administradores gestionan los permisos de su equipo (recepción, diáconos) y velan por la veracidad de los registros.',
+      'Respeto y seguridad comunitaria: Queda prohibida la falsificación de carnés QR, documentos RNC o la publicación de mensajes ofensivos dentro de la plataforma.',
+    ],
+    faqHeading: '9. Preguntas Frecuentes (FAQ)',
+    faqSubtitlePrivacy:
+      'Respuestas claras sobre cómo protegemos los datos personales de los miembros, la biometría del dispositivo y la seguridad en la nube.',
+    faqSubtitleTerms:
+      'Respuestas prácticas sobre la administración de iglesias, los roles de usuario (Admin, Diácono, Recepción), la verificación RNC y las licencias.',
+    expandAllLabel: 'Expandir todas las respuestas',
+    collapseAllLabel: 'Contraer todo',
+    privacyFaqs: [
+      {
+        question: '¿Puede otra iglesia registrada en OmniChurch Pro ver la lista de miembros de nuestra congregación?',
+        answer:
+          'No, jamás. Cada iglesia opera en un espacio de datos completamente aislado bajo su propio código identificador. Ningún administrador ni miembro de otra iglesia tiene acceso a su directorio, teléfonos ni historial de asistencia.',
+      },
+      {
+        question: '¿Dónde se guarda mi huella digital o Face ID cuando activo el acceso biométrico?',
+        answer:
+          'Su huella o rostro nunca sale de su teléfono o computadora. La validación biométrica se realiza exclusivamente dentro del chip de seguridad de su propio dispositivo (WebAuthn / Android Biometrics). Nuestros servidores nunca reciben ni almacenan imágenes biométricas.',
+      },
+      {
+        question: '¿Qué información aparece cuando alguien escanea el código QR de mi carné de miembro?',
+        answer:
+          'El portal público de verificación muestra únicamente los datos necesarios para confirmar la validez del carné (nombre del miembro, matrícula, iglesia y estado activo/verificado). Su código PIN secreto y sus datos privados sensibles nunca se muestran.',
+      },
+      {
+        question: '¿Cómo se registran las asistencias si la iglesia no tiene internet durante el culto?',
+        answer:
+          'La aplicación guarda los escaneos en una cola local segura dentro del dispositivo de recepción. Tan pronto como el dispositivo recupera la conexión a internet, todas las asistencias se sincronizan automáticamente con la nube de la iglesia.',
+      },
+      {
+        question: '¿Cómo puedo solicitar la eliminación definitiva de mi cuenta o de los datos de mi iglesia?',
+        answer:
+          'Un miembro puede solicitar la eliminación inmediata de su ficha al administrador de su iglesia, o escribir directamente a nuestro equipo de privacidad en charlesjj3186@gmail.com para la eliminación total en un plazo de 24 a 48 horas hábiles.',
+      },
+      {
+        question: '¿Por qué se solicita documentación RNC o documento de identidad (CIN/NIF) para la verificación?',
+        answer:
+          'El documento RNC se utiliza exclusivamente para confirmar el registro legal de una congregación antes de otorgar la insignia de «Iglesia Verificada». Del mismo modo, el documento de identidad del miembro es opcional y solo se revisa para validar su insignia oficial; nunca se publica.',
+      },
+    ],
+    termsFaqs: [
+      {
+        question: '¿Quién es el propietario de los registros de miembros y asistencias guardados en la aplicación?',
+        answer:
+          'Cada iglesia local conserva la propiedad absoluta de su directorio de miembros, historial de asistencias y anuncios. OmniChurch Pro actúa únicamente como proveedor de la infraestructura tecnológica.',
+      },
+      {
+        question: '¿Cuál es la diferencia entre los roles de Administrador, Diácono y Recepción?',
+        answer:
+          'El Administrador (pastor o secretario general) controla la configuración, miembros y carnés. El Diácono puede programar cultos y publicar anuncios sin acceder a datos privados sensibles. El operador de Recepción solo tiene acceso al escáner de asistencia.',
+      },
+      {
+        question: '¿Cuál es la diferencia entre el espacio gratuito y una licencia comercial activa?',
+        answer:
+          'El espacio gratuito incluye las herramientas esenciales y puede mostrar anuncios estándar (AdMob o patrocinadores) para sostener los servidores. Una iglesia con licencia activa opera 100% libre de publicidad y cuenta con soporte prioritario.',
+      },
+      {
+        question: '¿Qué sucede si el administrador olvida el código PIN de administración de la iglesia?',
+        answer:
+          'El propietario registrado puede recuperar el acceso iniciando sesión con la cuenta de Google o el correo electrónico del propietario vinculado a la iglesia, o contactando a nuestro equipo de soporte para verificación.',
+      },
+      {
+        question: '¿Cómo funciona la moderación de comentarios en los anuncios de la iglesia?',
+        answer:
+          'El sistema filtra automáticamente lenguaje inapropiado y permite al administrador eliminar cualquier comentario al instante. Las cuentas que incumplan reiteradamente las normas de respeto pierden el permiso para comentar.',
+      },
+      {
+        question: '¿Podemos usar la aplicación de Windows, la app móvil Android y la versión Web al mismo tiempo?',
+        answer:
+          'Sí. Todos los cambios realizados desde la computadora Windows, dispositivos Android o el navegador web se sincronizan en tiempo real con la base de datos de su iglesia.',
+      },
+    ],
+    supportHeading: '10. Centro de Soporte, Asistencia y Derechos sobre Datos Personales',
+    supportSubtitle:
+      'Nuestro equipo de ingeniería y privacidad atiende consultas técnicas, verificación RNC de iglesias y solicitudes de acceso, corrección o eliminación de datos personales.',
+    supportDirectTitle: 'Atención Directa y Soporte Técnico',
+    supportDirectDesc:
+      '¿Necesita ayuda con la configuración de su iglesia, validación RNC o sincronización? Escríbanos directamente y un ingeniero de nuestro equipo le atenderá personalmente.',
+    supportLeadLabel: 'Director de Plataforma y Privacidad de Datos: Jackson Charles',
+    supportEmailBtn: 'Escribir al Equipo de Soporte',
+    supportCopyEmailBtn: 'Copiar Correo Electrónico',
+    supportCopiedEmailLabel: 'Correo copiado: charlesjj3186@gmail.com',
+    supportDataRightsTitle: 'Ventanilla de Derechos de Datos (Corrección, Exportación o Eliminación)',
+    supportDataRightsDesc:
+      'En cualquier momento puede ejercer su derecho a consultar, corregir, exportar o eliminar definitivamente su perfil o espacio de iglesia:',
+    supportDataRightsSteps: [
+      'Indique su nombre completo, el nombre de su iglesia y su ID de Miembro (o correo de administrador).',
+      'Especifique si solicita una corrección de datos, copia de su expediente o eliminación definitiva de la cuenta.',
+      'Nuestro equipo procesa cada solicitud personalmente y envía confirmación escrita en un plazo de 24 a 48 horas hábiles.',
+    ],
+    supportDataRequestBtn: 'Enviar Solicitud de Datos Personales',
+    supportResponseTimeTitle: 'Tiempo de Respuesta Garantizado',
+    supportResponseTimeDesc:
+      'Respondemos todas las solicitudes técnicas y de privacidad en un plazo de 24 a 48 horas hábiles (de lunes a sábado).',
+    supportPortalLabel: 'Sitio Oficial y Descargas:',
+  },
+};
+
