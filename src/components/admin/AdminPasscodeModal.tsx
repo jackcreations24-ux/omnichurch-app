@@ -386,9 +386,34 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
     return { ok: true, syncedChurch: candidateChurch };
   };
 
-  const applyRememberPreference = (userEmail: string, resolvedChurchId?: string) => {
+  const applyRememberPreference = (
+    userEmail: string,
+    resolvedChurchOrId?: Church | string,
+    signedInUser?: GoogleAuthUser | null
+  ) => {
     if (rememberMe) {
-      saveRememberedAdminLogin(userEmail, resolvedChurchId);
+      const resolvedChurch =
+        typeof resolvedChurchOrId === "string"
+          ? allChurches.find((c) => c.id === resolvedChurchOrId) ||
+            getAllChurches().find((c) => c.id === resolvedChurchOrId)
+          : resolvedChurchOrId;
+      const churchId =
+        typeof resolvedChurchOrId === "string"
+          ? resolvedChurchOrId
+          : resolvedChurch?.id;
+      saveRememberedAdminLogin(userEmail, churchId, {
+        uid: signedInUser?.uid || resolvedChurch?.adminGoogleUid,
+        displayName:
+          resolvedChurch?.adminGoogleName ||
+          resolvedChurch?.pastor ||
+          signedInUser?.displayName,
+        photoURL:
+          resolvedChurch?.adminGooglePhoto !== undefined
+            ? resolvedChurch.adminGooglePhoto
+            : signedInUser?.photoURL,
+        pastor: resolvedChurch?.pastor,
+        churchName: resolvedChurch?.name,
+      });
     } else {
       clearRememberedAdminLogin();
     }
@@ -412,6 +437,10 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
         ...targetChurch,
         adminGoogleUid: signedInUser.uid,
         adminGoogleEmail: userEmail,
+        adminGoogleName:
+          targetChurch.adminGoogleName ||
+          signedInUser.displayName ||
+          targetChurch.pastor,
         adminAuthMethod:
           targetChurch.adminAuthMethod === "email_password" && authMethodUsed === "google"
             ? "both"
@@ -429,7 +458,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
     }
 
     const finalChurch = syncOut.syncedChurch;
-    applyRememberPreference(userEmail, finalChurch.id);
+    applyRememberPreference(userEmail, finalChurch, signedInUser);
 
     try {
       confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
@@ -603,7 +632,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
       );
       setIsCheckingVerification(false);
       if (syncOut.ok && syncOut.syncedChurch) {
-        applyRememberPreference(syncRequiredState.email, syncOut.syncedChurch.id);
+        applyRememberPreference(syncRequiredState.email, syncOut.syncedChurch, googleUser);
         toast.success(
           isEs
             ? "¡Permisos Sincronizados!"

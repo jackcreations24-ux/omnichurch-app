@@ -85,11 +85,13 @@ import {
   unifyMemberProfile,
   resolveAdminOwnedChurches,
   getRememberedAdminLogin,
+  saveRememberedAdminLogin,
 } from "./utils/storage";
 import { getMemberPermissions, isServiceCurrentlyActive } from "./utils/permissions";
 import {
   initializeFirestoreDataIfEmpty,
   fetchInitialChurches,
+  firestoreFindChurchesByAdmin,
   subscribeToActiveChurch,
   subscribeToSingleMember,
   subscribeToMemberAttendance,
@@ -152,6 +154,7 @@ import {
   recordUpdatePromptedThisSession,
   dismissCurrentUpdate,
   verifyAndRestoreSessionIntegrity,
+  preserveSessionBeforeUpdate,
   notifyAppUpdateChanged,
 } from "./services/appUpdateService";
 import { MemberHome } from "./components/member/MemberHome";
@@ -540,15 +543,180 @@ export function App() {
     const cleanEmail = googleUser.email.trim().toLowerCase();
     return authorizedAdmins.some((adminEmail) => adminEmail.toLowerCase() === cleanEmail);
   }, [googleUser, authorizedAdmins]);
+  const hasCheckedRemoteAdminChurchesRef = reactExports.useRef(false);
+  const isCheckingRemoteAdminChurchesRef = reactExports.useRef(false);
+
   reactExports.useEffect(() => {
     if (isLoadingAuth) return;
-    if (userRole === "admin" && currentChurch) {
-      const stillAuthed = isChurchAdminAuthorized(
-        currentChurch.id,
-        googleUser == null ? void 0 : googleUser.email,
-        googleUser == null ? void 0 : googleUser.uid
-      );
-      if (!stillAuthed) {
+    const remembered = getRememberedAdminLogin();
+    const effectiveEmail =
+      (googleUser == null ? void 0 : googleUser.email) ||
+      (remembered.remember ? remembered.email : "") ||
+      undefined;
+    const effectiveUid =
+      (googleUser == null ? void 0 : googleUser.uid) ||
+      (remembered.remember ? remembered.uid : "") ||
+      undefined;
+
+    if (userRole === "admin") {
+      // 1. If currentChurch is loaded and already authorized, ensure session & remembered metadata stay persisted
+      if (
+        currentChurch &&
+        isChurchAdminAuthorized(currentChurch.id, effectiveEmail, effectiveUid)
+      ) {
+        authorizeChurchAdminSession(currentChurch.id, {
+          persist: true,
+          adminEmail: currentChurch.adminGoogleEmail || effectiveEmail,
+          adminUid: currentChurch.adminGoogleUid || effectiveUid,
+          adminName:
+            currentChurch.adminGoogleName ||
+            currentChurch.pastor ||
+            (googleUser == null ? void 0 : googleUser.displayName) ||
+            remembered.displayName,
+          adminPhoto:
+            currentChurch.adminGooglePhoto !== undefined
+              ? currentChurch.adminGooglePhoto
+              : (googleUser == null ? void 0 : googleUser.photoURL) || remembered.photoURL,
+        });
+        return;
+      }
+
+      // 2. Check if the admin owns a church in local storage (or remembered churchId) that differs from currentChurch
+      const localPool = allChurches.length > 0 ? allChurches : getAllChurches();
+      const ownedLocal = resolveAdminOwnedChurches(localPool, effectiveUid, effectiveEmail);
+      const preferredLocalOwned =
+        (remembered.churchId
+          ? ownedLocal.find((c3) => c3.id === remembered.churchId) ||
+            localPool.find(
+              (c3) =>
+                c3.id === remembered.churchId &&
+                isChurchAdminAuthorized(c3.id, effectiveEmail, effectiveUid)
+            )
+          : undefined) ||
+        (activeChurchId
+          ? ownedLocal.find((c3) => c3.id === activeChurchId) ||
+            localPool.find(
+              (c3) =>
+                c3.id === activeChurchId &&
+                isChurchAdminAuthorized(c3.id, effectiveEmail, effectiveUid)
+            )
+          : undefined) ||
+        ownedLocal[0];
+
+      if (preferredLocalOwned && !isChurchAdminLocked(preferredLocalOwned.id)) {
+        authorizeChurchAdminSession(preferredLocalOwned.id, {
+          persist: true,
+          adminEmail: preferredLocalOwned.adminGoogleEmail || effectiveEmail,
+          adminUid: preferredLocalOwned.adminGoogleUid || effectiveUid,
+          adminName:
+            preferredLocalOwned.adminGoogleName ||
+            preferredLocalOwned.pastor ||
+            (googleUser == null ? void 0 : googleUser.displayName) ||
+            remembered.displayName,
+          adminPhoto:
+            preferredLocalOwned.adminGooglePhoto !== undefined
+              ? preferredLocalOwned.adminGooglePhoto
+              : (googleUser == null ? void 0 : googleUser.photoURL) || remembered.photoURL,
+        });
+        if (!currentChurch || currentChurch.id !== preferredLocalOwned.id) {
+          setActiveChurchId(preferredLocalOwned.id);
+          setSavedActiveChurchId(preferredLocalOwned.id);
+          setCurrentChurch(preferredLocalOwned);
+          churchStore.setCurrentChurch(preferredLocalOwned);
+          setMembers(getMembersByChurch(preferredLocalOwned.id));
+          setServices(getServicesByChurch(preferredLocalOwned.id));
+          setAnnouncements(getAnnouncementsByChurch(preferredLocalOwned.id));
+          setAttendanceRecords(getAttendanceByChurch(preferredLocalOwned.id));
+        }
+        return;
+      }
+
+      // 3. Before demoting to member, query Firestore once if we have an admin identity (UID or email)
+      if (
+        (effectiveUid || effectiveEmail) &&
+        !hasCheckedRemoteAdminChurchesRef.current &&
+        !isCheckingRemoteAdminChurchesRef.current
+      ) {
+        isCheckingRemoteAdminChurchesRef.current = true;
+        firestoreFindChurchesByAdmin(effectiveUid, effectiveEmail)
+          .then((remoteOwned) => {
+            hasCheckedRemoteAdminChurchesRef.current = true;
+            isCheckingRemoteAdminChurchesRef.current = false;
+            if (remoteOwned && remoteOwned.length > 0) {
+              const existingLocal = getAllChurches();
+              const byId = new Map(existingLocal.map((c3) => [c3.id, c3]));
+              for (const rc of remoteOwned) {
+                if (!isChurchMarkedDeleted(rc.id)) {
+                  const { church: mergedChurch } = reconcileRemoteChurchWithLocalPasscode(
+                    rc,
+                    byId.get(rc.id)
+                  );
+                  byId.set(mergedChurch.id, mergedChurch);
+                }
+              }
+              const updatedList = Array.from(byId.values());
+              saveToStorage(STORAGE_KEYS.CHURCHES, updatedList);
+              setAllChurches(updatedList);
+              churchStore.setAllChurches(updatedList);
+
+              const targetChurch =
+                (remembered.churchId
+                  ? remoteOwned.find((c3) => c3.id === remembered.churchId)
+                  : undefined) ||
+                (activeChurchId
+                  ? remoteOwned.find((c3) => c3.id === activeChurchId)
+                  : undefined) ||
+                remoteOwned[0];
+              if (targetChurch && !isChurchAdminLocked(targetChurch.id)) {
+                const reconciledTarget = byId.get(targetChurch.id) || targetChurch;
+                authorizeChurchAdminSession(reconciledTarget.id, {
+                  persist: true,
+                  adminEmail: reconciledTarget.adminGoogleEmail || effectiveEmail,
+                  adminUid: reconciledTarget.adminGoogleUid || effectiveUid,
+                  adminName:
+                    reconciledTarget.adminGoogleName ||
+                    reconciledTarget.pastor ||
+                    (googleUser == null ? void 0 : googleUser.displayName) ||
+                    remembered.displayName,
+                  adminPhoto:
+                    reconciledTarget.adminGooglePhoto !== undefined
+                      ? reconciledTarget.adminGooglePhoto
+                      : (googleUser == null ? void 0 : googleUser.photoURL) || remembered.photoURL,
+                });
+                setActiveChurchId(reconciledTarget.id);
+                setSavedActiveChurchId(reconciledTarget.id);
+                setCurrentChurch(reconciledTarget);
+                churchStore.setCurrentChurch(reconciledTarget);
+                setMembers(getMembersByChurch(reconciledTarget.id));
+                setServices(getServicesByChurch(reconciledTarget.id));
+                setAnnouncements(getAnnouncementsByChurch(reconciledTarget.id));
+                setAttendanceRecords(getAttendanceByChurch(reconciledTarget.id));
+                return;
+              }
+            }
+
+            // Still not authorized after remote lookup: demote cleanly
+            if (
+              !currentChurch ||
+              !isChurchAdminAuthorized(currentChurch.id, effectiveEmail, effectiveUid)
+            ) {
+              revokeChurchAdminSession();
+              setUserRole("member");
+              setSavedActiveRole("member");
+            }
+          })
+          .catch(() => {
+            hasCheckedRemoteAdminChurchesRef.current = true;
+            isCheckingRemoteAdminChurchesRef.current = false;
+          });
+        return;
+      }
+
+      if (isCheckingRemoteAdminChurchesRef.current) {
+        return;
+      }
+
+      if (currentChurch) {
         revokeChurchAdminSession();
         setUserRole("member");
         setSavedActiveRole("member");
@@ -560,7 +728,7 @@ export function App() {
         }
       }
     }
-  }, [isLoadingAuth, googleUser, currentChurch, isGoogleUserAuthorizedAdmin, userRole, language]);
+  }, [isLoadingAuth, googleUser, currentChurch, allChurches, activeChurchId, isGoogleUserAuthorizedAdmin, userRole, language]);
   reactExports.useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
@@ -1401,22 +1569,30 @@ export function App() {
   const handleRoleChange = (newRole) => {
     if (newRole === "admin") {
       const remembered = getRememberedAdminLogin();
-      const ownedChurches = googleUser
-        ? resolveAdminOwnedChurches(allChurches, googleUser.uid, googleUser.email)
-        : [];
+      const effectiveUid =
+        (googleUser == null ? void 0 : googleUser.uid) ||
+        (remembered.remember ? remembered.uid : undefined);
+      const effectiveEmail =
+        (googleUser == null ? void 0 : googleUser.email) ||
+        (remembered.remember ? remembered.email : undefined);
+      const ownedChurches =
+        effectiveUid || effectiveEmail
+          ? resolveAdminOwnedChurches(allChurches, effectiveUid, effectiveEmail)
+          : [];
       const preferredOwned =
         (remembered.churchId
-          ? ownedChurches.find((c3) => c3.id === remembered.churchId)
+          ? ownedChurches.find((c3) => c3.id === remembered.churchId) ||
+            allChurches.find(
+              (c3) =>
+                c3.id === remembered.churchId &&
+                isChurchAdminAuthorized(c3.id, effectiveEmail, effectiveUid)
+            )
           : undefined) ||
         (ownedChurches.length === 1 ? ownedChurches[0] : undefined);
 
       if (
         preferredOwned &&
-        isChurchAdminAuthorized(
-          preferredOwned.id,
-          googleUser == null ? void 0 : googleUser.email,
-          googleUser == null ? void 0 : googleUser.uid
-        )
+        isChurchAdminAuthorized(preferredOwned.id, effectiveEmail, effectiveUid)
       ) {
         handleAdminAuthSuccess(preferredOwned);
         toast.info(
@@ -1434,9 +1610,9 @@ export function App() {
 
       const isLockedCurrentOwned = Boolean(
         currentChurch &&
-          googleUser &&
+          (effectiveUid || effectiveEmail) &&
           isChurchAdminLocked(currentChurch.id) &&
-          resolveAdminOwnedChurches([currentChurch], googleUser.uid, googleUser.email).length > 0
+          resolveAdminOwnedChurches([currentChurch], effectiveUid, effectiveEmail).length > 0
       );
 
       if (isLockedCurrentOwned && currentChurch) {
@@ -1453,13 +1629,49 @@ export function App() {
       revokeChurchAdminSession();
       setUserRole("member");
       setSavedActiveRole("member");
+      preserveSessionBeforeUpdate();
       toast.info("Espas Manm Aktive", "Antre ID + PIN ou pou wè espas pèsonèl ou.");
     }
   };
   const handleAdminAuthSuccess = (authorizedChurch) => {
     setIsAutoLocked(false);
     clearChurchAdminLock(authorizedChurch.id);
-    authorizeChurchAdminSession(authorizedChurch.id);
+    const adminEmail =
+      authorizedChurch.adminGoogleEmail ||
+      (googleUser == null ? void 0 : googleUser.email) ||
+      getRememberedAdminLogin().email ||
+      "";
+    const adminUid =
+      authorizedChurch.adminGoogleUid ||
+      (googleUser == null ? void 0 : googleUser.uid) ||
+      getRememberedAdminLogin().uid ||
+      "";
+    const adminName =
+      authorizedChurch.adminGoogleName ||
+      authorizedChurch.pastor ||
+      (googleUser == null ? void 0 : googleUser.displayName) ||
+      "";
+    const adminPhoto =
+      authorizedChurch.adminGooglePhoto !== undefined
+        ? authorizedChurch.adminGooglePhoto
+        : (googleUser == null ? void 0 : googleUser.photoURL) || undefined;
+
+    authorizeChurchAdminSession(authorizedChurch.id, {
+      persist: true,
+      adminEmail,
+      adminUid,
+      adminName,
+      adminPhoto,
+    });
+    if (adminEmail) {
+      saveRememberedAdminLogin(adminEmail, authorizedChurch.id, {
+        uid: adminUid,
+        displayName: adminName,
+        photoURL: adminPhoto,
+        pastor: authorizedChurch.pastor,
+        churchName: authorizedChurch.name,
+      });
+    }
     // Strict multi-tenant workspace isolation: clear any prior member or tenant state immediately
     setActiveMemberId("");
     setSavedActiveMemberId("");
@@ -1481,6 +1693,7 @@ export function App() {
     setAttendanceRecords(getAttendanceByChurch(authorizedChurch.id));
     setUserRole("admin");
     setSavedActiveRole("admin");
+    preserveSessionBeforeUpdate();
     lastAdminActivityRef.current = Date.now();
     setIsAdminPasscodeModalOpen(false);
     setPendingAdminChurch(null);
@@ -1504,7 +1717,7 @@ export function App() {
       const lockMins = typeof (currentChurch == null ? void 0 : currentChurch.autoLockMinutes) === "number" ? currentChurch.autoLockMinutes : 5;
       toast.warning(
         language === "es" ? `Bloqueo Automático (${lockMins} min)` : language === "fr" ? `Verrouillage Automatique (${lockMins} min)` : language === "en" ? `Auto-Lock (${lockMins} min)` : "Sesyon Bloke pou Inaktivite",
-        language === "es" ? `La consola de administración se bloqueó automáticamente tras ${lockMins} minutos sin actividad para proteger los datos de la iglesia.` : language === "fr" ? `La console administrateur s’est verrouillée automatiquement après ${lockMins} minutes d’inactivité pour sécuriser les données de l’église.` : language === "en" ? `The admin console automatically locked after ${lockMins} minutes of inactivity to safeguard church records.` : `Espas administratè a bloke otomatikman apre ${lockMins} minit san aktivite pou sekirize done legliz la.`
+        language === "es" ? `La consola de administración se bloqueó automáticamente tras ${lockMins} minutos sin actividad para proteger los datos de la iglesia.` : language === "fr" ? `La consola administrateur s’est verrouillée automatiquement après ${lockMins} minutes d’inactivité pour sécuriser les données de l’église.` : language === "en" ? `The admin console automatically locked after ${lockMins} minutes of inactivity to safeguard church records.` : `Espas administratè a bloke otomatikman apre ${lockMins} minit san aktivite pou sekirize done legliz la.`
       );
     }
   }, [userRole, currentChurch, language, toast]);
@@ -1685,7 +1898,40 @@ export function App() {
   };
   const activateCreatedChurchWorkspace = (newChurch: any) => {
     clearChurchAdminLock(newChurch.id);
-    authorizeChurchAdminSession(newChurch.id);
+    const adminEmail =
+      newChurch.adminGoogleEmail ||
+      (googleUser == null ? void 0 : googleUser.email) ||
+      "";
+    const adminUid =
+      newChurch.adminGoogleUid ||
+      (googleUser == null ? void 0 : googleUser.uid) ||
+      "";
+    const adminName =
+      newChurch.adminGoogleName ||
+      newChurch.pastor ||
+      (googleUser == null ? void 0 : googleUser.displayName) ||
+      "";
+    const adminPhoto =
+      newChurch.adminGooglePhoto !== undefined
+        ? newChurch.adminGooglePhoto
+        : (googleUser == null ? void 0 : googleUser.photoURL) || undefined;
+
+    authorizeChurchAdminSession(newChurch.id, {
+      persist: true,
+      adminEmail,
+      adminUid,
+      adminName,
+      adminPhoto,
+    });
+    if (adminEmail) {
+      saveRememberedAdminLogin(adminEmail, newChurch.id, {
+        uid: adminUid,
+        displayName: adminName,
+        photoURL: adminPhoto,
+        pastor: newChurch.pastor,
+        churchName: newChurch.name,
+      });
+    }
     setActiveMemberId("");
     setSavedActiveMemberId("");
     setMemberVisitorVisits([]);
@@ -1705,6 +1951,7 @@ export function App() {
     setAttendanceRecords(getAttendanceByChurch(newChurch.id));
     setUserRole("admin");
     setSavedActiveRole("admin");
+    preserveSessionBeforeUpdate();
     setAdminTab("dashboard");
     maybeOpenPostCreationVerification(newChurch);
   };

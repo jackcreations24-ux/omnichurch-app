@@ -36,6 +36,7 @@ import {
   getPendingOfflineAttendanceCount,
   resolveAdminOwnedChurches,
   resolveChurchAdminAvatarUrl,
+  getRememberedAdminLogin,
 } from "../utils/storage";
 import { isReceptionRole, isDeaconRole } from "../utils/permissions";
 import {
@@ -217,10 +218,26 @@ export const Navbar: React.FC<any> = ({
       window.removeEventListener("storage", updateCount);
     };
   }, [currentChurch, currentMember, userRole, announcements, services, attendanceRecords, language]);
+  const rememberedAdmin = getRememberedAdminLogin();
+  const effectiveAdminName =
+    (currentChurch == null ? void 0 : currentChurch.adminGoogleName) ||
+    (currentChurch == null ? void 0 : currentChurch.pastor) ||
+    (googleUser == null ? void 0 : googleUser.displayName) ||
+    (rememberedAdmin.remember ? rememberedAdmin.displayName || rememberedAdmin.pastor : "") ||
+    "";
+  const effectiveAdminEmail =
+    (currentChurch == null ? void 0 : currentChurch.adminGoogleEmail) ||
+    (googleUser == null ? void 0 : googleUser.email) ||
+    (currentChurch == null ? void 0 : currentChurch.email) ||
+    (rememberedAdmin.remember ? rememberedAdmin.email : "") ||
+    "";
   const isCurrentChurchAdmin = Boolean(
-    googleUser && currentChurch && (
-      (googleUser.uid && currentChurch.adminGoogleUid && googleUser.uid === currentChurch.adminGoogleUid) ||
-      (googleUser.email && currentChurch.adminGoogleEmail && googleUser.email.toLowerCase() === currentChurch.adminGoogleEmail.toLowerCase())
+    currentChurch && (
+      (googleUser && (
+        (googleUser.uid && currentChurch.adminGoogleUid && googleUser.uid === currentChurch.adminGoogleUid) ||
+        (googleUser.email && currentChurch.adminGoogleEmail && googleUser.email.toLowerCase() === currentChurch.adminGoogleEmail.toLowerCase())
+      )) ||
+      (rememberedAdmin.remember && rememberedAdmin.email && currentChurch.adminGoogleEmail && rememberedAdmin.email.toLowerCase() === currentChurch.adminGoogleEmail.toLowerCase())
     )
   );
   const isAuthorized = isAuthorizedAdmin !== void 0 ? isAuthorizedAdmin : isCurrentChurchAdmin;
@@ -398,7 +415,7 @@ export const Navbar: React.FC<any> = ({
               )
             ] }),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "hidden sm:flex flex-col text-left leading-tight min-w-0 max-w-[110px] md:max-w-[130px]", children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-xs font-bold truncate ${isMenuDropdownOpen ? "text-slate-950" : "text-slate-100"}`, children: ((_a3 = googleUser == null ? void 0 : googleUser.displayName) == null ? void 0 : _a3.split(" ")[0]) || (userRole === "admin" ? "Admin" : ((_b3 = currentMember == null ? void 0 : currentMember.fullName) == null ? void 0 : _b3.split(" ")[0]) || "Profil") }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-xs font-bold truncate ${isMenuDropdownOpen ? "text-slate-950" : "text-slate-100"}`, children: userRole === "admin" ? ((_a3 = effectiveAdminName || (googleUser == null ? void 0 : googleUser.displayName)) == null ? void 0 : _a3.split(" ")[0]) || "Admin" : ((_b3 = currentMember == null ? void 0 : currentMember.fullName) == null ? void 0 : _b3.split(" ")[0]) || ((_a3 = googleUser == null ? void 0 : googleUser.displayName) == null ? void 0 : _a3.split(" ")[0]) || "Profil" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `text-[10px] truncate font-medium ${isMenuDropdownOpen ? "text-slate-800" : "text-slate-400"}`, children: userRole === "admin" ? isEs ? "Administrador" : isFr ? "Administrateur" : isEn ? "Administrator" : "Administratè" : (isDeaconRole(currentMember) && isReceptionRole(currentMember)) ? (isEs ? "Diácono & Recepción" : isFr ? "Diacre & Réception" : isEn ? "Deacon & Reception" : "Dyak & Resepsyon") : isDeaconRole(currentMember) ? (isEs ? "Diácono • Cultos y Avisos" : isFr ? "Diacre • Cultes & Annonces" : isEn ? "Deacon • Services & News" : "Dyak • Sèvis & Anons") : isReceptionRole(currentMember) ? (isEs ? "Recepción • Akèy" : isFr ? "Réception • Accueil" : isEn ? "Reception • Usher" : "Resepsyon • Akèy") : isEs ? "Miembro" : isFr ? "Membre" : isEn ? "Member" : "Manm" })
             ] }),
             showProfileResendVerification && /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -524,24 +541,25 @@ export const Navbar: React.FC<any> = ({
               userRole === "admin" ? (() => {
                 const adminSessionPhoto =
                   resolveChurchAdminAvatarUrl(currentChurch, googleUser) ||
+                  (rememberedAdmin.remember ? rememberedAdmin.photoURL : undefined) ||
                   (currentChurch && currentChurch.adminGooglePhoto === "" ? undefined : currentChurch == null ? void 0 : currentChurch.logoUrl);
                 return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "p-2.5 bg-slate-900/90 rounded-xl border border-slate-700/80 space-y-2", children: [
-                googleUser ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5", children: [
+                (googleUser || effectiveAdminEmail || effectiveAdminName) ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5", children: [
                   adminSessionPhoto ? /* @__PURE__ */ jsxRuntimeExports.jsx(
                     "img",
                     {
                       src: adminSessionPhoto,
-                      alt: (currentChurch == null ? void 0 : currentChurch.pastor) || googleUser.displayName || "Admin Profile",
+                      alt: effectiveAdminName || "Admin Profile",
                       referrerPolicy: "no-referrer",
                       className: "w-8 h-8 rounded-full border border-emerald-400 object-cover shrink-0"
                     }
-                  ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-8 h-8 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-xs shrink-0", children: googleUser.displayName ? googleUser.displayName[0].toUpperCase() : "A" }),
+                  ) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "w-8 h-8 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-xs shrink-0", children: effectiveAdminName ? effectiveAdminName[0].toUpperCase() : "A" }),
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "min-w-0 flex-1", children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "font-bold text-xs text-white truncate flex items-center gap-1.5", children: [
-                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: googleUser.displayName || (currentChurch == null ? void 0 : currentChurch.pastor) || "Admin" }),
+                      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: effectiveAdminName || "Admin" }),
                       showProfileResendVerification ? /* @__PURE__ */ jsxRuntimeExports.jsx(AlertCircle, { className: "w-3.5 h-3.5 text-amber-400 shrink-0" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(CircleCheck, { className: "w-3 h-3 text-emerald-400 shrink-0" })
                     ] }),
-                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-[11px] text-slate-400 truncate", children: googleUser.email })
+                    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "text-[11px] text-slate-400 truncate", children: effectiveAdminEmail || (currentChurch == null ? void 0 : currentChurch.name) || "" })
                   ] })
                 ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center justify-between gap-2", children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [

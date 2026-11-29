@@ -848,15 +848,69 @@ export function reconcileRemoteChurchWithLocalPasscode(
       needsOwnershipReconcile = true;
     }
 
-    // Also preserve pending local media edits (adminGooglePhoto, logoUrl, signatureUrl) even when ownership already matches
-    if (isPendingChurchUpload) {
-      const adminPhotoDiffers = localChurch.adminGooglePhoto !== ownershipPreservedChurch.adminGooglePhoto;
+    // Preserve local admin metadata (name, pastor, photo, quickPinEnabled, autoLockMinutes) if missing on remote or if local is newer
+    const localUpdatedMs = localChurch.updatedAt ? Date.parse(localChurch.updatedAt) : 0;
+    const remoteUpdatedMs = remoteChurch.updatedAt ? Date.parse(remoteChurch.updatedAt) : 0;
+    const localIsNewerUpdate =
+      !Number.isNaN(localUpdatedMs) &&
+      localUpdatedMs > 0 &&
+      (Number.isNaN(remoteUpdatedMs) || localUpdatedMs > remoteUpdatedMs + 1000);
+
+    if (localChurch.adminGoogleName && !ownershipPreservedChurch.adminGoogleName) {
+      ownershipPreservedChurch = {
+        ...ownershipPreservedChurch,
+        adminGoogleName: localChurch.adminGoogleName,
+      };
+      needsOwnershipReconcile = true;
+    }
+    if (
+      localChurch.adminGooglePhoto !== undefined &&
+      ownershipPreservedChurch.adminGooglePhoto === undefined
+    ) {
+      ownershipPreservedChurch = {
+        ...ownershipPreservedChurch,
+        adminGooglePhoto: localChurch.adminGooglePhoto,
+      };
+      needsOwnershipReconcile = true;
+    }
+    if (
+      typeof localChurch.quickPinEnabled === "boolean" &&
+      ownershipPreservedChurch.quickPinEnabled === undefined
+    ) {
+      ownershipPreservedChurch = {
+        ...ownershipPreservedChurch,
+        quickPinEnabled: localChurch.quickPinEnabled,
+      };
+    }
+    if (
+      typeof localChurch.autoLockMinutes === "number" &&
+      ownershipPreservedChurch.autoLockMinutes === undefined
+    ) {
+      ownershipPreservedChurch = {
+        ...ownershipPreservedChurch,
+        autoLockMinutes: localChurch.autoLockMinutes,
+      };
+    }
+
+    // Also preserve pending local media & profile edits (adminGooglePhoto, adminGoogleName, pastor, logoUrl, signatureUrl)
+    if (isPendingChurchUpload || localIsNewerUpdate) {
+      const adminPhotoDiffers =
+        localChurch.adminGooglePhoto !== undefined &&
+        localChurch.adminGooglePhoto !== ownershipPreservedChurch.adminGooglePhoto;
+      const adminNameDiffers =
+        Boolean(localChurch.adminGoogleName) &&
+        localChurch.adminGoogleName !== ownershipPreservedChurch.adminGoogleName;
+      const pastorDiffers =
+        Boolean(localChurch.pastor) &&
+        localChurch.pastor !== ownershipPreservedChurch.pastor;
       const logoUrlDiffers = localChurch.logoUrl !== ownershipPreservedChurch.logoUrl;
       const signatureDiffers = localChurch.signatureUrl !== ownershipPreservedChurch.signatureUrl;
-      if (adminPhotoDiffers || logoUrlDiffers || signatureDiffers) {
+      if (adminPhotoDiffers || adminNameDiffers || pastorDiffers || logoUrlDiffers || signatureDiffers) {
         ownershipPreservedChurch = {
           ...ownershipPreservedChurch,
           ...(adminPhotoDiffers ? { adminGooglePhoto: localChurch.adminGooglePhoto } : {}),
+          ...(adminNameDiffers ? { adminGoogleName: localChurch.adminGoogleName } : {}),
+          ...(pastorDiffers ? { pastor: localChurch.pastor } : {}),
           ...(logoUrlDiffers ? { logoUrl: localChurch.logoUrl } : {}),
           ...(signatureDiffers ? { signatureUrl: localChurch.signatureUrl } : {}),
           updatedAt: localChurch.updatedAt || ownershipPreservedChurch.updatedAt,
@@ -1028,6 +1082,30 @@ export function saveChurch(
   unmarkChurchAsDeleted(churchToSave.id);
   markPendingLocalUpload("church", churchToSave.id);
   saveToStorage(STORAGE_KEYS.CHURCHES, churches);
+  // Keep remembered admin login metadata synchronized whenever the church admin profile is saved
+  try {
+    const cleanSavedEmail = (churchToSave.adminGoogleEmail || "").trim().toLowerCase();
+    if (cleanSavedEmail && !isSuperDeveloperEmail(cleanSavedEmail)) {
+      const currentRemembered = getRememberedAdminLogin();
+      if (
+        currentRemembered.remember &&
+        (currentRemembered.churchId === churchToSave.id || currentRemembered.email === cleanSavedEmail)
+      ) {
+        saveRememberedAdminLogin(cleanSavedEmail, churchToSave.id, {
+          uid: churchToSave.adminGoogleUid,
+          displayName: churchToSave.adminGoogleName || churchToSave.pastor,
+          photoURL:
+            typeof churchToSave.adminGooglePhoto === "string"
+              ? churchToSave.adminGooglePhoto
+              : undefined,
+          pastor: churchToSave.pastor,
+          churchName: churchToSave.name,
+        });
+      }
+    }
+  } catch {
+    // ignore storage sync error
+  }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("church_data_updated"));
   }
@@ -4606,8 +4684,12 @@ export function getSavedActiveChurchId() {
   try {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(STORAGE_KEYS.ACTIVE_CHURCH_ID);
-      if (saved) {
-        return saved;
+      if (saved && saved.trim()) {
+        return saved.trim();
+      }
+      const remembered = getRememberedAdminLogin();
+      if (remembered.remember && remembered.churchId) {
+        return remembered.churchId;
       }
     }
   } catch (_2) {
@@ -4883,6 +4965,11 @@ export interface RememberedAdminLogin {
   remember: boolean;
   email: string;
   churchId?: string;
+  uid?: string;
+  displayName?: string;
+  photoURL?: string;
+  pastor?: string;
+  churchName?: string;
   updatedAt?: string;
 }
 
@@ -4894,7 +4981,7 @@ export interface RememberedMemberLogin {
 }
 
 /**
- * Reads the saved non-sensitive admin login preference (NEVER stores plaintext passwords).
+ * Reads the saved non-sensitive admin login preference & profile metadata (NEVER stores plaintext passwords).
  */
 export function getRememberedAdminLogin(): RememberedAdminLogin {
   try {
@@ -4910,10 +4997,33 @@ export function getRememberedAdminLogin(): RememberedAdminLogin {
       typeof parsed?.churchId === "string" && parsed.churchId.trim()
         ? parsed.churchId.trim()
         : undefined;
+    const uid =
+      typeof parsed?.uid === "string" && parsed.uid.trim() ? parsed.uid.trim() : undefined;
+    const displayName =
+      typeof parsed?.displayName === "string" && parsed.displayName.trim()
+        ? parsed.displayName.trim()
+        : undefined;
+    const photoURL =
+      typeof parsed?.photoURL === "string" && parsed.photoURL.trim()
+        ? parsed.photoURL.trim()
+        : undefined;
+    const pastor =
+      typeof parsed?.pastor === "string" && parsed.pastor.trim()
+        ? parsed.pastor.trim()
+        : undefined;
+    const churchName =
+      typeof parsed?.churchName === "string" && parsed.churchName.trim()
+        ? parsed.churchName.trim()
+        : undefined;
     return {
       remember: true,
       email,
       ...(churchId ? { churchId } : {}),
+      ...(uid ? { uid } : {}),
+      ...(displayName ? { displayName } : {}),
+      ...(photoURL ? { photoURL } : {}),
+      ...(pastor ? { pastor } : {}),
+      ...(churchName ? { churchName } : {}),
       ...(typeof parsed?.updatedAt === "string" ? { updatedAt: parsed.updatedAt } : {}),
     };
   } catch {
@@ -4922,22 +5032,78 @@ export function getRememberedAdminLogin(): RememberedAdminLogin {
 }
 
 /**
- * Persists only the admin's email & preference flag (NEVER passwords) when the user checks "Remember Me".
+ * Persists the admin's email, churchId, and non-sensitive profile metadata (NEVER passwords) when "Remember Me" is enabled.
  */
 export function saveRememberedAdminLogin(
   email: string,
-  churchId?: string
+  churchId?: string,
+  meta?: {
+    uid?: string | null;
+    displayName?: string | null;
+    photoURL?: string | null;
+    pastor?: string | null;
+    churchName?: string | null;
+  }
 ): RememberedAdminLogin {
   const cleanEmail = (email || "").trim().toLowerCase();
   if (!cleanEmail || !cleanEmail.includes("@") || isSuperDeveloperEmail(cleanEmail)) {
     clearRememberedAdminLogin();
     return { remember: false, email: "" };
   }
-  const cleanChurchId = (churchId || "").trim() || undefined;
+  const existing = getRememberedAdminLogin();
+  const sameEmail = existing.remember && existing.email === cleanEmail;
+  const cleanChurchId =
+    (churchId || "").trim() || (sameEmail ? existing.churchId : undefined) || undefined;
+
+  let matchedChurch: Church | undefined;
+  try {
+    if (cleanChurchId) {
+      matchedChurch = getChurchById(cleanChurchId);
+    }
+  } catch {
+    matchedChurch = undefined;
+  }
+
+  const resolvedUid =
+    (meta?.uid || "").trim() ||
+    (matchedChurch?.adminGoogleUid || "").trim() ||
+    (sameEmail ? existing.uid : undefined) ||
+    undefined;
+  const resolvedDisplayName =
+    (meta?.displayName || "").trim() ||
+    (matchedChurch?.adminGoogleName || "").trim() ||
+    (matchedChurch?.pastor || "").trim() ||
+    (sameEmail ? existing.displayName : undefined) ||
+    undefined;
+  const resolvedPhotoUrl =
+    meta?.photoURL === ""
+      ? undefined
+      : (meta?.photoURL || "").trim() ||
+        (typeof matchedChurch?.adminGooglePhoto === "string"
+          ? matchedChurch.adminGooglePhoto.trim()
+          : "") ||
+        (sameEmail ? existing.photoURL : undefined) ||
+        undefined;
+  const resolvedPastor =
+    (meta?.pastor || "").trim() ||
+    (matchedChurch?.pastor || "").trim() ||
+    (sameEmail ? existing.pastor : undefined) ||
+    undefined;
+  const resolvedChurchName =
+    (meta?.churchName || "").trim() ||
+    (matchedChurch?.name || "").trim() ||
+    (sameEmail ? existing.churchName : undefined) ||
+    undefined;
+
   const record: RememberedAdminLogin = {
     remember: true,
     email: cleanEmail,
     ...(cleanChurchId ? { churchId: cleanChurchId } : {}),
+    ...(resolvedUid ? { uid: resolvedUid } : {}),
+    ...(resolvedDisplayName ? { displayName: resolvedDisplayName } : {}),
+    ...(resolvedPhotoUrl ? { photoURL: resolvedPhotoUrl } : {}),
+    ...(resolvedPastor ? { pastor: resolvedPastor } : {}),
+    ...(resolvedChurchName ? { churchName: resolvedChurchName } : {}),
     updatedAt: new Date().toISOString(),
   };
   try {
@@ -5052,18 +5218,111 @@ export function isChurchAdminAuthorized(
   }
 
   try {
-    const isAuthed = sessionStorage.getItem(`${ADMIN_SESSION_PREFIX}${churchId}`);
-    return isAuthed === "true";
+    const isSessionAuthed =
+      typeof sessionStorage !== "undefined" &&
+      sessionStorage.getItem(`${ADMIN_SESSION_PREFIX}${churchId}`) === "true";
+    if (isSessionAuthed) return true;
   } catch {
-    return false;
+    // ignore
   }
+
+  try {
+    const isPersistedAuthed =
+      typeof localStorage !== "undefined" &&
+      localStorage.getItem(`${ADMIN_SESSION_PREFIX}${churchId}`) === "true";
+    if (isPersistedAuthed) {
+      // Restore sessionStorage token for current tab consistency
+      try {
+        sessionStorage.setItem(`${ADMIN_SESSION_PREFIX}${churchId}`, "true");
+      } catch {
+        // ignore
+      }
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  // Also check if this church is the admin's remembered login church and matches the church's admin email
+  try {
+    const remembered = getRememberedAdminLogin();
+    if (remembered.remember && remembered.email) {
+      if (church) {
+        const churchEmail = (church.adminGoogleEmail || "").trim().toLowerCase();
+        if (
+          churchEmail &&
+          churchEmail === remembered.email &&
+          (!remembered.churchId || remembered.churchId === churchId) &&
+          getSavedActiveRole() === "admin"
+        ) {
+          return true;
+        }
+      } else if (remembered.churchId === churchId && getSavedActiveRole() === "admin") {
+        // Church record is still loading from Firestore on startup; keep session alive while hydrating
+        return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return false;
 }
-export function authorizeChurchAdminSession(churchId?: string) {
+export function authorizeChurchAdminSession(
+  churchId?: string,
+  options?: {
+    persist?: boolean;
+    adminEmail?: string | null;
+    adminUid?: string | null;
+    adminName?: string | null;
+    adminPhoto?: string | null;
+  }
+) {
+  if (!churchId) return;
   clearChurchAdminLock(churchId);
   try {
     sessionStorage.setItem(`${ADMIN_SESSION_PREFIX}${churchId}`, "true");
   } catch (e3) {
     console.warn("SessionStorage not accessible", e3);
+  }
+  if (options?.persist !== false) {
+    try {
+      localStorage.setItem(`${ADMIN_SESSION_PREFIX}${churchId}`, "true");
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const church = getChurchById(churchId);
+    const resolvedEmail = (
+      options?.adminEmail ||
+      church?.adminGoogleEmail ||
+      getRememberedAdminLogin().email ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+    if (
+      resolvedEmail &&
+      resolvedEmail.includes("@") &&
+      !isSuperDeveloperEmail(resolvedEmail) &&
+      options?.persist !== false
+    ) {
+      saveRememberedAdminLogin(resolvedEmail, churchId, {
+        uid: options?.adminUid || church?.adminGoogleUid,
+        displayName: options?.adminName || church?.adminGoogleName || church?.pastor,
+        photoURL:
+          options?.adminPhoto !== undefined
+            ? options.adminPhoto
+            : typeof church?.adminGooglePhoto === "string"
+            ? church.adminGooglePhoto
+            : undefined,
+        pastor: church?.pastor,
+        churchName: church?.name,
+      });
+    }
+  } catch {
+    // ignore
   }
 }
 export function revokeChurchAdminSession(churchId?: string) {
@@ -5080,6 +5339,20 @@ export function revokeChurchAdminSession(churchId?: string) {
     }
   } catch (e3) {
     console.warn("SessionStorage revoke error", e3);
+  }
+  try {
+    if (churchId) {
+      localStorage.removeItem(`${ADMIN_SESSION_PREFIX}${churchId}`);
+    } else {
+      const keys = Object.keys(localStorage);
+      for (const k3 of keys) {
+        if (k3.startsWith(ADMIN_SESSION_PREFIX)) {
+          localStorage.removeItem(k3);
+        }
+      }
+    }
+  } catch {
+    // ignore
   }
 }
 export function revokeAdminSession(churchId?: string) {

@@ -77,19 +77,33 @@ function startEmbeddedDistServer(distDir) {
         }
       });
 
-      server.on('error', () => {
-        resolve(null);
-      });
+      const PREFERRED_PORTS = [45789, 45790, 45791, 45792, 45793, 0];
+      let portIndex = 0;
 
-      server.listen(0, '127.0.0.1', () => {
-        const addr = server.address();
-        if (addr && typeof addr === 'object' && addr.port) {
-          localServer = server;
-          resolve(`http://127.0.0.1:${addr.port}`);
-        } else {
-          resolve(null);
-        }
-      });
+      const tryListen = () => {
+        const targetPort = PREFERRED_PORTS[portIndex] ?? 0;
+        const onError = (err) => {
+          if (err && err.code === 'EADDRINUSE' && portIndex < PREFERRED_PORTS.length - 1) {
+            portIndex += 1;
+            tryListen();
+          } else {
+            resolve(null);
+          }
+        };
+        server.once('error', onError);
+        server.listen(targetPort, '127.0.0.1', () => {
+          server.removeListener('error', onError);
+          const addr = server.address();
+          if (addr && typeof addr === 'object' && addr.port) {
+            localServer = server;
+            resolve(`http://127.0.0.1:${addr.port}`);
+          } else {
+            resolve(null);
+          }
+        });
+      };
+
+      tryListen();
     } catch {
       resolve(null);
     }

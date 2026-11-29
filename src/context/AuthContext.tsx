@@ -32,6 +32,12 @@ import {
   clearChurchAdminLock,
   unifyMemberProfile,
   isCustomMemberPhoto,
+  getRememberedAdminLogin,
+  saveRememberedAdminLogin,
+  clearRememberedAdminLogin,
+  getSavedActiveChurchId,
+  getSavedActiveRole,
+  isChurchAdminAuthorized,
 } from '../utils/storage';
 import { isSuperDeveloperEmail } from '../utils/cryptoSecurity';
 import {
@@ -115,17 +121,177 @@ const LOCAL_STORAGE_GOOGLE_USER_KEY = 'app_legiz_google_user_session_v1';
 const RESERVED_DEV_ACCOUNT_ERROR =
   'Kont sa a rezève sèlman pou Panèl Administrasyon Jeneral sistèm nan. Li pa ka itilize kòm kont manm oswa administratè legliz.';
 
-function buildAuthUserData(user: User, fallbackName?: string | null, fallbackPhoto?: string | null): GoogleAuthUser {
+function resolvePersistedAdminProfileFallback(
+  uid?: string | null,
+  email?: string | null
+): {
+  uid?: string;
+  email?: string;
+  displayName?: string;
+  photoURL?: string;
+  churchId?: string;
+} {
+  const cleanUid = (uid || '').trim();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const remembered = getRememberedAdminLogin();
+  const allChurches = getAllChurches();
+  const activeChurchId = getSavedActiveChurchId();
+
+  const matchedChurch =
+    (activeChurchId
+      ? allChurches.find((c) => {
+          if (c.id !== activeChurchId) return false;
+          const cUid = (c.adminGoogleUid || '').trim();
+          const cEmail = (c.adminGoogleEmail || '').trim().toLowerCase();
+          return (
+            (cleanUid && cUid === cleanUid) ||
+            (cleanEmail && cEmail === cleanEmail) ||
+            (!cleanUid && !cleanEmail && Boolean(cEmail || cUid))
+          );
+        })
+      : undefined) ||
+    (remembered.churchId
+      ? allChurches.find((c) => c.id === remembered.churchId)
+      : undefined) ||
+    allChurches.find((c) => {
+      const cUid = (c.adminGoogleUid || '').trim();
+      const cEmail = (c.adminGoogleEmail || '').trim().toLowerCase();
+      return (cleanUid && cUid === cleanUid) || (cleanEmail && cEmail === cleanEmail);
+    });
+
+  let cachedUser: GoogleAuthUser | null = null;
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && !isSuperDeveloperEmail(parsed.email)) {
+        cachedUser = parsed;
+      }
+    }
+  } catch {
+    cachedUser = null;
+  }
+
+  const sameCached =
+    cachedUser &&
+    ((cleanUid && cachedUser.uid === cleanUid) ||
+      (cleanEmail && (cachedUser.email || '').trim().toLowerCase() === cleanEmail) ||
+      (!cleanUid && !cleanEmail));
+
+  const sameRemembered =
+    remembered.remember &&
+    ((cleanEmail && remembered.email === cleanEmail) || (!cleanEmail && Boolean(remembered.email)));
+
+  const resolvedEmail =
+    cleanEmail ||
+    (sameRemembered ? remembered.email : '') ||
+    (sameCached && cachedUser?.email ? cachedUser.email.trim().toLowerCase() : '') ||
+    (matchedChurch?.adminGoogleEmail || '').trim().toLowerCase() ||
+    undefined;
+
+  const resolvedUid =
+    cleanUid ||
+    (matchedChurch?.adminGoogleUid || '').trim() ||
+    (sameRemembered ? remembered.uid : '') ||
+    (sameCached ? cachedUser?.uid : '') ||
+    undefined;
+
+  const resolvedDisplayName =
+    (matchedChurch?.adminGoogleName || '').trim() ||
+    (matchedChurch?.pastor || '').trim() ||
+    (sameRemembered ? remembered.displayName || remembered.pastor : '') ||
+    (sameCached ? cachedUser?.displayName || '' : '') ||
+    undefined;
+
+  const resolvedPhoto =
+    matchedChurch?.adminGooglePhoto === ''
+      ? undefined
+      : (typeof matchedChurch?.adminGooglePhoto === 'string'
+          ? matchedChurch.adminGooglePhoto.trim()
+          : '') ||
+        (sameRemembered ? remembered.photoURL : '') ||
+        (sameCached ? cachedUser?.photoURL || '' : '') ||
+        undefined;
+
+  return {
+    uid: resolvedUid,
+    email: resolvedEmail,
+    displayName: resolvedDisplayName,
+    photoURL: resolvedPhoto,
+    churchId: matchedChurch?.id || (sameRemembered ? remembered.churchId : undefined),
+  };
+}
+
+function buildAuthUserData(
+  user: User,
+  fallbackName?: string | null,
+  fallbackPhoto?: string | null
+): GoogleAuthUser {
+  const persisted = resolvePersistedAdminProfileFallback(user.uid, user.email);
+  const emailPrefix = user.email?.split('@')[0] || '';
+  const firebaseDisplayName = (user.displayName || '').trim();
+  const effectiveDisplayName =
+    (firebaseDisplayName && firebaseDisplayName !== emailPrefix ? firebaseDisplayName : '') ||
+    (fallbackName || '').trim() ||
+    persisted.displayName ||
+    firebaseDisplayName ||
+    emailPrefix ||
+    'Administratè Legliz';
+
+  const effectivePhoto =
+    (fallbackPhoto || '').trim() ||
+    persisted.photoURL ||
+    user.photoURL ||
+    null;
+
   return {
     uid: user.uid,
-    email: user.email,
-    displayName:
-      user.displayName ||
-      fallbackName ||
-      user.email?.split('@')[0] ||
-      'Administratè Legliz',
-    photoURL: user.photoURL || fallbackPhoto || null,
+    email: user.email || persisted.email || null,
+    displayName: effectiveDisplayName,
+    photoURL: effectivePhoto,
   };
+}
+
+function loadInitialPersistedGoogleUser(): GoogleAuthUser | null {
+  try {
+    const saved = localStorage.getItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
+    if (saved) {
+      const parsed: GoogleAuthUser = JSON.parse(saved);
+      if (isSuperDeveloperEmail(parsed?.email)) {
+        localStorage.removeItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
+        return null;
+      }
+      const enriched = resolvePersistedAdminProfileFallback(parsed.uid, parsed.email);
+      return {
+        uid: parsed.uid || enriched.uid || '',
+        email: parsed.email || enriched.email || null,
+        displayName: enriched.displayName || parsed.displayName || parsed.email?.split('@')[0] || 'Administratè Legliz',
+        photoURL: enriched.photoURL || parsed.photoURL || null,
+      };
+    }
+
+    const remembered = getRememberedAdminLogin();
+    if (remembered.remember && remembered.email && !isSuperDeveloperEmail(remembered.email)) {
+      const enriched = resolvePersistedAdminProfileFallback(remembered.uid, remembered.email);
+      const targetChurchId = enriched.churchId || remembered.churchId || getSavedActiveChurchId();
+      if (getSavedActiveRole() === 'admin' || isChurchAdminAuthorized(targetChurchId, remembered.email, enriched.uid)) {
+        return {
+          uid: enriched.uid || remembered.uid || `local_admin_${remembered.email}`,
+          email: remembered.email,
+          displayName:
+            enriched.displayName ||
+            remembered.displayName ||
+            remembered.pastor ||
+            remembered.email.split('@')[0] ||
+            'Administratè Legliz',
+          photoURL: enriched.photoURL || remembered.photoURL || null,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 function mapFirebaseAuthError(err: any, fallbackMessage: string): string {
@@ -164,20 +330,9 @@ function mapFirebaseAuthError(err: any, fallbackMessage: string): string {
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [googleUser, setGoogleUser] = useState<GoogleAuthUser | null>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
-      if (!saved) return null;
-      const parsed: GoogleAuthUser = JSON.parse(saved);
-      if (isSuperDeveloperEmail(parsed?.email)) {
-        localStorage.removeItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
-        return null;
-      }
-      return parsed;
-    } catch {
-      return null;
-    }
-  });
+  const [googleUser, setGoogleUser] = useState<GoogleAuthUser | null>(() =>
+    loadInitialPersistedGoogleUser()
+  );
   const [developerUser, setDeveloperUser] = useState<GoogleAuthUser | null>(null);
   const [isEmailVerified, setIsEmailVerified] = useState<boolean>(false);
   const [isLoadingAuth, setIsLoadingAuth] = useState<boolean>(true);
@@ -202,6 +357,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setGoogleUser(authUserData);
         try {
           localStorage.setItem(LOCAL_STORAGE_GOOGLE_USER_KEY, JSON.stringify(authUserData));
+          const remembered = getRememberedAdminLogin();
+          const cleanEmail = (authUserData.email || '').trim().toLowerCase();
+          if (cleanEmail && (remembered.remember || getSavedActiveRole() === 'admin')) {
+            const persisted = resolvePersistedAdminProfileFallback(authUserData.uid, cleanEmail);
+            saveRememberedAdminLogin(
+              cleanEmail,
+              persisted.churchId || remembered.churchId || getSavedActiveChurchId(),
+              {
+                uid: authUserData.uid,
+                displayName: authUserData.displayName,
+                photoURL: authUserData.photoURL,
+              }
+            );
+          }
         } catch {
           // ignore
         }
@@ -225,6 +394,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
+    const syncFromUpdatedChurch = () => {
+      setGoogleUser((prev) => {
+        if (!prev) return loadInitialPersistedGoogleUser();
+        const enriched = resolvePersistedAdminProfileFallback(prev.uid, prev.email);
+        const nextUser: GoogleAuthUser = {
+          ...prev,
+          displayName: enriched.displayName || prev.displayName,
+          photoURL: enriched.photoURL !== undefined ? enriched.photoURL : prev.photoURL,
+        };
+        if (
+          nextUser.displayName === prev.displayName &&
+          nextUser.photoURL === prev.photoURL
+        ) {
+          return prev;
+        }
+        try {
+          localStorage.setItem(LOCAL_STORAGE_GOOGLE_USER_KEY, JSON.stringify(nextUser));
+        } catch {
+          // ignore
+        }
+        return nextUser;
+      });
+    };
+    window.addEventListener('church_data_updated', syncFromUpdatedChurch);
+    return () => window.removeEventListener('church_data_updated', syncFromUpdatedChurch);
+  }, []);
+
+  useEffect(() => {
     getRedirectResult(auth)
       .then((result) => {
         if (result && result.user) {
@@ -238,19 +435,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [applyAuthenticatedUserState]);
 
   useEffect(() => {
+    const remembered = getRememberedAdminLogin();
+    if (remembered.remember) {
+      applyAuthPersistence(true).catch(() => {});
+    }
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       clearVerifiedChurchCache();
       if (user) {
         const authUserData = buildAuthUserData(user);
         applyAuthenticatedUserState(authUserData, Boolean(user.emailVerified));
       } else {
-        setGoogleUser(null);
         setDeveloperUser(null);
-        setIsEmailVerified(false);
-        try {
-          localStorage.removeItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
-        } catch {
-          // ignore
+        // Preserve remembered admin session & cached admin profile across restarts or offline boot
+        const fallbackAdminUser = loadInitialPersistedGoogleUser();
+        if (fallbackAdminUser) {
+          setGoogleUser(fallbackAdminUser);
+        } else {
+          setGoogleUser(null);
+          setIsEmailVerified(false);
+          try {
+            localStorage.removeItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
+          } catch {
+            // ignore
+          }
         }
       }
       setIsLoadingAuth(false);
@@ -346,6 +553,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setIsLoadingAuth(true);
       try {
+        await applyAuthPersistence(true);
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (displayName && displayName.trim()) {
           try {
@@ -499,10 +707,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearVerifiedChurchCache();
       revokeAdminSession();
       clearChurchAdminLock();
+      clearRememberedAdminLogin();
       setGoogleUser(null);
       setDeveloperUser(null);
       setIsEmailVerified(false);
-      localStorage.removeItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
+      try {
+        localStorage.removeItem(LOCAL_STORAGE_GOOGLE_USER_KEY);
+      } catch {
+        // ignore
+      }
     }
   }, []);
 
