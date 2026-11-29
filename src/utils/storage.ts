@@ -4709,8 +4709,25 @@ export function getSavedActiveRole() {
   try {
     if (typeof window !== "undefined") {
       const role = localStorage.getItem(STORAGE_KEYS.ACTIVE_ROLE);
-      if (role === "admin" || role === "member") {
-        return role;
+      if (role === "admin") {
+        return "admin";
+      }
+      const activeMember = localStorage.getItem(STORAGE_KEYS.ACTIVE_MEMBER_ID);
+      if (!activeMember || !activeMember.trim()) {
+        const remembered = getRememberedAdminLogin();
+        const candidateChurchId =
+          remembered.churchId || localStorage.getItem(STORAGE_KEYS.ACTIVE_CHURCH_ID) || "";
+        if (
+          remembered.remember &&
+          candidateChurchId &&
+          localStorage.getItem(`${ADMIN_SESSION_PREFIX}${candidateChurchId}`) === "true"
+        ) {
+          localStorage.setItem(STORAGE_KEYS.ACTIVE_ROLE, "admin");
+          return "admin";
+        }
+      }
+      if (role === "member") {
+        return "member";
       }
     }
   } catch (_2) {
@@ -4876,11 +4893,18 @@ export function lockChurchAdminSession(churchId?: string) {
   try {
     if (churchId) {
       sessionStorage.setItem(`${ADMIN_LOCKED_PREFIX}${churchId}`, "true");
+      sessionStorage.removeItem(`${ADMIN_SESSION_PREFIX}${churchId}`);
+    } else {
+      const keys = Object.keys(sessionStorage);
+      for (const k3 of keys) {
+        if (k3.startsWith(ADMIN_SESSION_PREFIX)) {
+          sessionStorage.removeItem(k3);
+        }
+      }
     }
   } catch (e3) {
     console.warn("SessionStorage lock error", e3);
   }
-  revokeChurchAdminSession(churchId);
 }
 
 export function clearChurchAdminLock(churchId?: string) {
@@ -4960,6 +4984,44 @@ export function resolveAdminOwnedChurches(
 
 const REMEMBERED_ADMIN_LOGIN_KEY = "omnichurch_remembered_admin_login_v1";
 const REMEMBERED_MEMBER_LOGIN_KEY = "omnichurch_remembered_member_login_v1";
+const REMEMBER_ADMIN_PREF_KEY = "omnichurch_admin_remember_pref_v1";
+const REMEMBER_MEMBER_PREF_KEY = "omnichurch_member_remember_pref_v1";
+
+export function isRememberAdminDeviceEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(REMEMBER_ADMIN_PREF_KEY);
+    if (raw === "false") return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function setRememberAdminDeviceEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(REMEMBER_ADMIN_PREF_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore
+  }
+}
+
+export function isRememberMemberDeviceEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(REMEMBER_MEMBER_PREF_KEY);
+    if (raw === "false") return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function setRememberMemberDeviceEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(REMEMBER_MEMBER_PREF_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore
+  }
+}
 
 export interface RememberedAdminLogin {
   remember: boolean;
@@ -5108,6 +5170,7 @@ export function saveRememberedAdminLogin(
   };
   try {
     localStorage.setItem(REMEMBERED_ADMIN_LOGIN_KEY, JSON.stringify(record));
+    localStorage.setItem(REMEMBER_ADMIN_PREF_KEY, "true");
   } catch {
     // non-fatal storage quota guard
   }
@@ -5169,6 +5232,7 @@ export function saveRememberedMemberLogin(
   };
   try {
     localStorage.setItem(REMEMBERED_MEMBER_LOGIN_KEY, JSON.stringify(record));
+    localStorage.setItem(REMEMBER_MEMBER_PREF_KEY, "true");
   } catch {
     // ignore
   }

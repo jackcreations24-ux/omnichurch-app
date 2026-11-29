@@ -44,6 +44,8 @@ import {
   getRememberedAdminLogin,
   saveRememberedAdminLogin,
   clearRememberedAdminLogin,
+  isRememberAdminDeviceEnabled,
+  setRememberAdminDeviceEnabled,
 } from "../../utils/storage";
 import {
   syncChurchAdminOwnershipWithCloud,
@@ -116,13 +118,21 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
   const [preferEmailPasswordInsteadOfPin, setPreferEmailPasswordInsteadOfPin] =
     useState(false);
 
-  // Email + Password + Remember Me state
+  // Email + Password + Remember Me state (enabled by default unless explicitly unchecked)
   const [rememberMe, setRememberMe] = useState<boolean>(
-    () => getRememberedAdminLogin().remember
+    () => isRememberAdminDeviceEnabled()
   );
   const [adminEmail, setAdminEmail] = useState<string>(() => {
     const saved = getRememberedAdminLogin();
-    return saved.remember ? saved.email : "";
+    if (saved.remember && saved.email) return saved.email;
+    if (
+      isRememberAdminDeviceEnabled() &&
+      googleUser?.email &&
+      !isSuperDeveloperEmail(googleUser.email)
+    ) {
+      return googleUser.email;
+    }
+    return "";
   });
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -168,13 +178,26 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const saved = getRememberedAdminLogin();
-    setRememberMe(saved.remember);
+    const shouldRemember = isRememberAdminDeviceEnabled();
+    setRememberMe(shouldRemember);
 
-    // Only pre-fill email from the user's OWN verified locked session OR their own opt-in "Remember Me" setting.
+    // Pre-fill email from locked session, remembered admin login, or active authenticated admin user
     if (isLockedOwnerSession && googleUser?.email) {
       setAdminEmail(googleUser.email);
     } else if (saved.remember && saved.email) {
       setAdminEmail(saved.email);
+    } else if (
+      shouldRemember &&
+      googleUser?.email &&
+      !isSuperDeveloperEmail(googleUser.email)
+    ) {
+      setAdminEmail(googleUser.email);
+    } else if (
+      shouldRemember &&
+      lockedChurch?.adminGoogleEmail &&
+      !isSuperDeveloperEmail(lockedChurch.adminGoogleEmail)
+    ) {
+      setAdminEmail(lockedChurch.adminGoogleEmail);
     } else {
       setAdminEmail("");
     }
@@ -391,6 +414,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
     resolvedChurchOrId?: Church | string,
     signedInUser?: GoogleAuthUser | null
   ) => {
+    setRememberAdminDeviceEnabled(rememberMe);
     if (rememberMe) {
       const resolvedChurch =
         typeof resolvedChurchOrId === "string"
@@ -449,6 +473,9 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
             : targetChurch.adminAuthMethod || authMethodUsed,
       };
     }
+
+    // Persist remembered coordinates even before cloud verification completes
+    applyRememberPreference(userEmail, candidateChurch, signedInUser);
 
     const syncOut = await finalizeCloudOwnershipSync(candidateChurch, userEmail, {
       forceTokenRefresh: true,
@@ -800,9 +827,11 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
 
     setIsVerifying(true);
     try {
+      applyRememberPreference(cleanEmail, lockedChurch || undefined);
       const signedInUser = await signInChurchAdminWithEmail(cleanEmail, password, {
         rememberMe,
       });
+      applyRememberPreference(signedInUser.email || cleanEmail, lockedChurch || undefined, signedInUser);
       await resolveAndEnterOwnedChurch(signedInUser, "email_password");
       setIsVerifying(false);
     } catch (err: any) {
@@ -1017,6 +1046,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
         setIsGoogleLoading(false);
         return;
       }
+      applyRememberPreference(currentGUser.email, lockedChurch || undefined, currentGUser);
       await resolveAndEnterOwnedChurch(currentGUser, "google");
       setIsGoogleLoading(false);
     } catch (err: any) {
@@ -1687,7 +1717,19 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
                         autoFocus={!adminEmail}
                         required
                         value={adminEmail}
-                        onChange={(e) => setAdminEmail(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAdminEmail(val);
+                          const clean = val.trim().toLowerCase();
+                          if (
+                            rememberMe &&
+                            clean.includes("@") &&
+                            clean.includes(".") &&
+                            !isSuperDeveloperEmail(clean)
+                          ) {
+                            saveRememberedAdminLogin(clean, lockedChurch?.id);
+                          }
+                        }}
                         placeholder={t.emailPlaceholder}
                         className="w-full pl-10 pr-3.5 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-white text-sm focus:ring-2 focus:ring-amber-400 focus:border-transparent focus:outline-none"
                       />
@@ -1751,7 +1793,13 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setRememberMe(checked);
-                        if (!checked) {
+                        setRememberAdminDeviceEnabled(checked);
+                        if (checked) {
+                          const clean = adminEmail.trim().toLowerCase();
+                          if (clean && clean.includes("@") && !isSuperDeveloperEmail(clean)) {
+                            saveRememberedAdminLogin(clean, lockedChurch?.id);
+                          }
+                        } else {
                           clearRememberedAdminLogin();
                         }
                       }}

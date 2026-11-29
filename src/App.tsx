@@ -879,6 +879,36 @@ export function App() {
     const unsubActiveChurch = subscribeToActiveChurch(activeChurchId, (remoteChurch, meta) => {
       if (!remoteChurch) {
         if (meta && !meta.fromCache && !meta.hasPendingWrites && !hasPendingLocalUpload("church", activeChurchId)) {
+          const localCandidate = getChurchById(activeChurchId);
+          const remembered = getRememberedAdminLogin();
+          const isProtectedAdminChurch =
+            Boolean(localCandidate) &&
+            (isChurchAdminAuthorized(
+              activeChurchId,
+              (googleUser == null ? void 0 : googleUser.email) || remembered.email,
+              (googleUser == null ? void 0 : googleUser.uid) || remembered.uid
+            ) ||
+              (remembered.remember && remembered.churchId === activeChurchId) ||
+              (remembered.remember &&
+                Boolean(remembered.email) &&
+                (localCandidate?.adminGoogleEmail || "").trim().toLowerCase() === remembered.email));
+
+          if (isProtectedAdminChurch && localCandidate) {
+            // Re-sync local admin church to Firestore instead of deleting it and revoking the admin session
+            const uploadKey = `reupload_protected_church_${localCandidate.id}`;
+            if (!syncedLocalIdsRef.current.has(uploadKey)) {
+              syncedLocalIdsRef.current.add(uploadKey);
+              firestoreSaveChurch(localCandidate, {
+                deliberatePasscodeUpdate: Boolean(localCandidate.adminPasscode),
+              })
+                .then(() => clearPendingLocalUpload("church", localCandidate.id))
+                .catch(() => {
+                  syncedLocalIdsRef.current.delete(uploadKey);
+                });
+            }
+            return;
+          }
+
           markChurchAsDeleted(activeChurchId);
           const remainingChurches = getAllChurches().filter((c) => c.id !== activeChurchId);
           saveToStorage(STORAGE_KEYS.CHURCHES, remainingChurches);
@@ -1702,7 +1732,6 @@ export function App() {
     if (userRole !== "admin") return;
     lockChurchAdminSession(currentChurch == null ? void 0 : currentChurch.id);
     setUserRole("member");
-    setSavedActiveRole("member");
     if (currentChurch) {
       setPendingAdminChurch(currentChurch);
     }

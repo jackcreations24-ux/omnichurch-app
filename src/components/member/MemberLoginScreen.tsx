@@ -12,6 +12,8 @@ import {
   getRememberedMemberLogin,
   saveRememberedMemberLogin,
   clearRememberedMemberLogin,
+  isRememberMemberDeviceEnabled,
+  setRememberMemberDeviceEnabled,
 } from '../../utils/storage';
 import { isSuperDeveloperEmail } from '../../utils/cryptoSecurity';
 import {
@@ -98,7 +100,7 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
     linkMemberGoogleAccount,
   } = useAuth();
   const [rememberMe, setRememberMe] = useState<boolean>(
-    () => getRememberedMemberLogin().remember
+    () => isRememberMemberDeviceEnabled()
   );
   const [churchId, setChurchId] = useState<string>(() => {
     const saved = getRememberedMemberLogin();
@@ -111,6 +113,17 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
     const saved = getRememberedMemberLogin();
     return saved.remember ? saved.memberIdOrPhone : '';
   });
+
+  useEffect(() => {
+    const saved = getRememberedMemberLogin();
+    setRememberMe(isRememberMemberDeviceEnabled());
+    if (saved.remember && saved.memberIdOrPhone) {
+      setMemberIdOrPhone((prev) => prev || saved.memberIdOrPhone);
+      if (saved.churchId && allChurches.some((c) => c.id === saved.churchId)) {
+        setChurchId(saved.churchId);
+      }
+    }
+  }, [allChurches.length]);
   const [pin, setPin] = useState<string>('');
   const [showPin, setShowPin] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -645,6 +658,13 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
           text.welcomeChurch(targetChurch.name)
         );
 
+        setRememberMemberDeviceEnabled(rememberMe);
+        if (rememberMe) {
+          saveRememberedMemberLogin(unifiedMember.memberId || unifiedMember.phone || '', targetChurch.id);
+        } else {
+          clearRememberedMemberLogin();
+        }
+
         onLoginSuccess(unifiedMember, targetChurch);
       } else {
         setIsGoogleLoading(false);
@@ -678,6 +698,10 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
         text.successWelcomeBack(newMember.fullName),
         text.welcomeChurch(currentChurch.name)
       );
+      setRememberMemberDeviceEnabled(rememberMe);
+      if (rememberMe) {
+        saveRememberedMemberLogin(newMember.memberId || newMember.phone || '', currentChurch.id);
+      }
       onLoginSuccess(newMember, currentChurch);
     } catch (err: any) {
       setLinkError(err?.message || 'Erè pandan kreyasyon kont manm lan.');
@@ -762,6 +786,11 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
         `Kounye a ou ka konekte nan ${currentChurch.name} ak yon sèl manyen.`
       );
 
+      setRememberMemberDeviceEnabled(rememberMe);
+      if (rememberMe) {
+        saveRememberedMemberLogin(memberToRegister.memberId || bioSetupMemberId.trim(), currentChurch.id);
+      }
+
       onLoginSuccess(memberToRegister, currentChurch);
     } catch (err: any) {
       setIsBioRegistering(false);
@@ -789,8 +818,14 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
       return;
     }
 
-    setIsLoading(true);
+    setRememberMemberDeviceEnabled(rememberMe);
+    if (rememberMe) {
+      saveRememberedMemberLogin(memberIdOrPhone.trim(), churchId);
+    } else {
+      clearRememberedMemberLogin();
+    }
 
+    setIsLoading(true);
     try {
       let authResult = authenticateMemberWithPin({
         churchId,
@@ -914,6 +949,10 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
     );
 
     if (currentChurch) {
+      setRememberMemberDeviceEnabled(rememberMe);
+      if (rememberMe) {
+        saveRememberedMemberLogin(unifiedMember.memberId || linkMemberIdInput.trim(), currentChurch.id);
+      }
       onLoginSuccess(unifiedMember, currentChurch);
     }
   };
@@ -1187,7 +1226,13 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
                   required
                   placeholder={text.memberIdPlaceholder}
                   value={memberIdOrPhone}
-                  onChange={(e) => setMemberIdOrPhone(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMemberIdOrPhone(val);
+                    if (rememberMe && val.trim().length >= 3) {
+                      saveRememberedMemberLogin(val.trim(), churchId);
+                    }
+                  }}
                   className="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-900/90 border border-slate-700 text-white font-mono text-xs sm:text-sm focus:ring-2 focus:ring-cyan-400 focus:border-cyan-400 focus:outline-none transition-all placeholder:text-slate-500 placeholder:font-sans"
                 />
               </div>
@@ -1243,7 +1288,12 @@ export const MemberLoginScreen: React.FC<MemberLoginScreenProps> = ({
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setRememberMe(checked);
-                  if (!checked) {
+                  setRememberMemberDeviceEnabled(checked);
+                  if (checked) {
+                    if (memberIdOrPhone.trim()) {
+                      saveRememberedMemberLogin(memberIdOrPhone.trim(), churchId);
+                    }
+                  } else {
                     clearRememberedMemberLogin();
                   }
                 }}

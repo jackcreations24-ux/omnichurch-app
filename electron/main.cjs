@@ -5,6 +5,24 @@ const http = require('http');
 const { pathToFileURL, fileURLToPath } = require('url');
 const packageJson = require('../package.json');
 
+// Pin a deterministic userData directory so version upgrades never reset localStorage or IndexedDB
+try {
+  const fixedUserDataDir = path.join(app.getPath('appData'), 'OmniChurchPro');
+  app.setPath('userData', fixedUserDataDir);
+} catch {
+  // ignore if appData is unavailable
+}
+
+function flushPersistentSessionData() {
+  try {
+    if (session && session.defaultSession && typeof session.defaultSession.flushStorageData === 'function') {
+      session.defaultSession.flushStorageData();
+    }
+  } catch {
+    // ignore
+  }
+}
+
 let mainWindow = null;
 let localServer = null;
 let localServerUrl = null;
@@ -195,7 +213,12 @@ async function createWindow() {
     return { action: 'allow' };
   });
 
+  mainWindow.on('close', () => {
+    flushPersistentSessionData();
+  });
+
   mainWindow.on('closed', () => {
+    flushPersistentSessionData();
     mainWindow = null;
   });
 }
@@ -225,7 +248,12 @@ if (!gotTheLock) {
   });
 }
 
+app.on('before-quit', () => {
+  flushPersistentSessionData();
+});
+
 app.on('window-all-closed', () => {
+  flushPersistentSessionData();
   if (localServer) {
     try {
       localServer.close();
