@@ -13,16 +13,8 @@ export interface TermsOfServiceProps {
 
 export const TermsOfService: React.FC<TermsOfServiceProps> = ({
   language = 'ht',
-  onLanguageChange,
-  onBack,
-  onNavigatePrivacy,
 }) => {
-  const [activeLang, setActiveLang] = useState<Language>(language);
   const [legalConfig, setLegalConfig] = useState(() => getDeveloperSettings().legalConfig);
-
-  useEffect(() => {
-    setActiveLang(language);
-  }, [language]);
 
   useEffect(() => {
     const refresh = () => {
@@ -34,16 +26,13 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({
     };
   }, []);
 
-  const handleLangSwitch = (nextLang: Language) => {
-    setActiveLang(nextLang);
-    if (onLanguageChange) {
-      onLanguageChange(nextLang);
-    }
-  };
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
+      document.documentElement.style.backgroundColor = '#ffffff';
+      document.documentElement.style.color = '#000000';
+      document.body.style.backgroundColor = '#ffffff';
+      document.body.style.color = '#000000';
       window.history.pushState({ standaloneLegal: 'terms' }, document.title, window.location.href);
     } catch {
       // ignore
@@ -54,7 +43,6 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({
       } catch {
         // ignore
       }
-      // If browser blocks window.close() on a non-popup tab, keep locked on the legal document page
       try {
         window.history.pushState({ standaloneLegal: 'terms' }, document.title, '/terms-of-service');
       } catch {
@@ -67,93 +55,41 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({
     };
   }, []);
 
-  const content = TERMS_DEFAULT_CONTENT[activeLang] || TERMS_DEFAULT_CONTENT.ht;
-  const customOverride = legalConfig?.customTerms?.[activeLang];
+  const content = TERMS_DEFAULT_CONTENT[language] || TERMS_DEFAULT_CONTENT.ht;
+  const customOverride = legalConfig?.customTerms?.[language];
   const resolvedTitle = customOverride?.title?.trim() || content.title;
   const resolvedDate = customOverride?.lastUpdatedDate?.trim() || content.lastUpdatedDate;
   const customBodyText = customOverride?.content?.trim() || '';
   const customBlocks = customBodyText ? parsePlainLegalBlocks(customBodyText) : [];
 
   return (
-    <div className="min-h-screen w-full bg-white text-black font-sans antialiased selection:bg-gray-200 selection:text-black">
-      <div className="max-w-3xl mx-auto px-5 sm:px-8 py-8 sm:py-12">
-        {/* Top Utility Navigation Line (Flat, No Return-to-App Button) */}
-        <div className="flex flex-wrap items-center justify-end gap-3 pb-5 border-b border-gray-300 text-xs sm:text-sm print:hidden">
-          <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
-            <div className="flex items-center gap-1.5" role="group" aria-label="Language">
-              {(['ht', 'fr', 'en', 'es'] as Language[]).map((code, idx) => (
-                <React.Fragment key={code}>
-                  {idx > 0 && <span className="text-gray-400">/</span>}
-                  <button
-                    type="button"
-                    onClick={() => handleLangSwitch(code)}
-                    className={`uppercase cursor-pointer bg-transparent border-0 p-0 ${
-                      activeLang === code
-                        ? 'font-bold text-black underline underline-offset-4'
-                        : 'text-gray-600 hover:text-black'
-                    }`}
-                  >
-                    {code}
-                  </button>
-                </React.Fragment>
-              ))}
-            </div>
-
-            {onNavigatePrivacy && (
-              <>
-                <span className="text-gray-300">|</span>
-                <button
-                  type="button"
-                  id="legal-terms-to-privacy-btn"
-                  onClick={onNavigatePrivacy}
-                  className="text-black underline underline-offset-2 hover:text-gray-700 cursor-pointer bg-transparent border-0 p-0"
-                >
-                  {content.otherDocLinkLabel}
-                </button>
-              </>
-            )}
-
-            <span className="text-gray-300">|</span>
-            <button
-              type="button"
-              onClick={() => typeof window !== 'undefined' && window.print()}
-              className="text-gray-700 hover:text-black hover:underline cursor-pointer bg-transparent border-0 p-0"
-            >
-              {content.printLabel}
-            </button>
-          </div>
-        </div>
-
-        {/* Document Header */}
-        <header className="pt-8 pb-6 border-b border-gray-300">
-          <p className="text-xs uppercase tracking-widest text-gray-600 font-semibold mb-2">
-            {content.brand}
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-black tracking-tight">
+    <div className="min-h-screen w-full bg-[#ffffff] text-[#000000] font-serif antialiased selection:bg-[#e5e5e5] selection:text-[#000000]">
+      <article className="max-w-3xl mx-auto px-6 sm:px-10 py-10 sm:py-14 space-y-6 text-base leading-relaxed text-[#000000]">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#000000]">
             {resolvedTitle}
           </h1>
-          <p className="text-xs sm:text-sm text-gray-700 mt-2">
+          <p className="text-sm text-[#000000]">
             {content.lastUpdatedLabel} {resolvedDate}
           </p>
-          <p className="text-xs sm:text-sm text-gray-700 mt-1">
+          <p className="text-sm text-[#000000]">
             {content.effectiveLabel}
           </p>
-        </header>
+        </div>
 
-        {/* Document Body */}
-        <main className="py-6 space-y-6 text-sm sm:text-[15px] leading-relaxed text-black">
+        <div className="space-y-6">
           {customBlocks.length > 0 ? (
             customBlocks.map((block, idx) => {
               if (block.type === 'heading') {
                 return (
-                  <h2 key={idx} className="text-base sm:text-lg font-bold text-black pt-3">
+                  <h2 key={idx} className="text-lg sm:text-xl font-bold text-[#000000] pt-2">
                     {block.text}
                   </h2>
                 );
               }
               if (block.type === 'list') {
                 return (
-                  <ul key={idx} className="list-disc pl-6 space-y-1.5 text-gray-900">
+                  <ul key={idx} className="list-disc pl-6 space-y-1.5 text-[#000000]">
                     {block.items.map((item, itemIdx) => (
                       <li key={itemIdx}>{item}</li>
                     ))}
@@ -161,27 +97,27 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({
                 );
               }
               return (
-                <p key={idx} className="text-gray-900 whitespace-pre-line">
+                <p key={idx} className="text-[#000000] whitespace-pre-line">
                   {block.text}
                 </p>
               );
             })
           ) : (
             <>
-              <p>{content.intro}</p>
+              <p className="text-[#000000]">{content.intro}</p>
 
               {content.sections.map((section) => (
                 <section key={section.title} className="space-y-2.5">
-                  <h2 className="text-base sm:text-lg font-bold text-black pt-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-[#000000] pt-2">
                     {section.title}
                   </h2>
                   {section.paragraphs?.map((para, idx) => (
-                    <p key={idx} className="text-gray-900">
+                    <p key={idx} className="text-[#000000]">
                       {para}
                     </p>
                   ))}
                   {section.bullets && section.bullets.length > 0 && (
-                    <ul className="list-disc pl-6 space-y-1.5 text-gray-900">
+                    <ul className="list-disc pl-6 space-y-1.5 text-[#000000]">
                       {section.bullets.map((item, idx) => (
                         <li key={idx}>{item}</li>
                       ))}
@@ -191,26 +127,11 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({
               ))}
             </>
           )}
-        </main>
-
-        {/* Document Footer */}
-        <footer className="pt-6 mt-6 border-t border-gray-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-gray-700">
-          <span>{content.footerNote}</span>
-          <div className="flex items-center gap-3 print:hidden">
-            {onNavigatePrivacy && (
-              <button
-                type="button"
-                onClick={onNavigatePrivacy}
-                className="text-black underline hover:text-gray-700 cursor-pointer bg-transparent border-0 p-0"
-              >
-                {content.otherDocLinkLabel}
-              </button>
-            )}
-          </div>
-        </footer>
-      </div>
+        </div>
+      </article>
     </div>
   );
 };
 
 export default TermsOfService;
+
