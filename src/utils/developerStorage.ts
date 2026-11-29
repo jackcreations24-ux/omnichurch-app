@@ -106,7 +106,7 @@ export const DEFAULT_ADMOB_CONFIG: AdMobConfig = {
 };
 
 export const DEFAULT_DONATE_BUTTON_IMAGE =
-  '/assets/aistudio/cfacb6c8-980a-4a5b-abc8-b5cbb0440b26_ee08b207.png';
+  './assets/aistudio/cfacb6c8-980a-4a5b-abc8-b5cbb0440b26_ee08b207.png';
 
 export const DEFAULT_LOCALIZED_DONATION_COPY: Record<Language, LocalizedDonationCopy> = {
   ht: {

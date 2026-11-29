@@ -5,8 +5,8 @@ import React from 'react';
  * Full Logo: 1293x1217 RGBA transparent (3D metallic flame + OmniChurch typography + gold swoosh)
  * App Icon:  1254x1254 RGBA transparent (gold-framed royal blue squircle + flame & cross)
  */
-export const OMNICHURCH_LOGO_SRC = '/assets/aistudio/download_b4dd93b3.png';
-export const OMNICHURCH_ICON_SRC = '/assets/aistudio/download_ea37b16b.png';
+export const OMNICHURCH_LOGO_SRC = './assets/aistudio/download_b4dd93b3.png';
+export const OMNICHURCH_ICON_SRC = './assets/aistudio/download_ea37b16b.png';
 export const OMNICHURCH_LOGO_ALT = 'OmniChurch PRO Official Logo';
 
 export interface OmniChurchLogoProps {

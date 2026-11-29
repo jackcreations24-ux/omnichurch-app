@@ -1,11 +1,140 @@
-const { app, BrowserWindow, shell, Menu } = require('electron');
+const { app, BrowserWindow, shell, Menu, session } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const { pathToFileURL, fileURLToPath } = require('url');
 const packageJson = require('../package.json');
 
 let mainWindow = null;
+let localServer = null;
+let localServerUrl = null;
 
-function createWindow() {
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+
+function startEmbeddedDistServer(distDir) {
+  return new Promise((resolve) => {
+    try {
+      const server = http.createServer((req, res) => {
+        try {
+          const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+          let relPath = decodeURIComponent(parsedUrl.pathname || '/').replace(/^\/+/, '');
+          if (!relPath) relPath = 'index.html';
+
+          let targetPath = path.join(distDir, relPath);
+          // Prevent directory traversal outside distDir
+          if (!targetPath.startsWith(distDir)) {
+            targetPath = path.join(distDir, 'index.html');
+          }
+
+          let exists = false;
+          try {
+            exists = fs.existsSync(targetPath) && fs.statSync(targetPath).isFile();
+          } catch {
+            exists = false;
+          }
+
+          if (!exists) {
+            // SPA fallback to index.html for routes without a file extension
+            if (!path.extname(relPath)) {
+              targetPath = path.join(distDir, 'index.html');
+              exists = fs.existsSync(targetPath);
+            }
+          }
+
+          if (!exists) {
+            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Not found');
+            return;
+          }
+
+          const ext = path.extname(targetPath).toLowerCase();
+          const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+          const content = fs.readFileSync(targetPath);
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Cache-Control': 'no-cache',
+          });
+          res.end(content);
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Internal Server Error');
+        }
+      });
+
+      server.on('error', () => {
+        resolve(null);
+      });
+
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        if (addr && typeof addr === 'object' && addr.port) {
+          localServer = server;
+          resolve(`http://127.0.0.1:${addr.port}`);
+        } else {
+          resolve(null);
+        }
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function registerFileProtocolAssetRedirect(distDir) {
+  try {
+    session.defaultSession.webRequest.onBeforeRequest(
+      { urls: ['file://*/*'] },
+      (details, callback) => {
+        try {
+          const reqPath = fileURLToPath(details.url);
+          const normalized = reqPath.replace(/\\/g, '/');
+          // Match root-relative requests that resolved to C:/assets/... or /assets/...
+          const match = normalized.match(/^[A-Za-z]:\/(assets\/.+|favicon\.png|icon(?:-192|-512)?\.png|manifest\.json)$/);
+          if (match && match[1]) {
+            const corrected = path.join(distDir, match[1]);
+            if (fs.existsSync(corrected)) {
+              callback({ redirectURL: pathToFileURL(corrected).toString() });
+              return;
+            }
+          }
+        } catch {
+          // ignore
+        }
+        callback({});
+      }
+    );
+  } catch {
+    // ignore
+  }
+}
+
+async function createWindow() {
   const appVersion = packageJson.version || '1.1.0';
+  const distDir = path.join(__dirname, '..', 'dist');
+  const indexPath = path.join(distDir, 'index.html');
+
+  registerFileProtocolAssetRedirect(distDir);
+
+  if (!localServerUrl) {
+    localServerUrl = await startEmbeddedDistServer(distDir);
+  }
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -23,17 +152,29 @@ function createWindow() {
     show: false,
   });
 
-  // Load the built Vite production output
-  const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
-  mainWindow.loadFile(indexPath);
+  if (localServerUrl) {
+    mainWindow.loadURL(localServerUrl).catch(() => {
+      mainWindow.loadFile(indexPath);
+    });
+  } else {
+    mainWindow.loadFile(indexPath);
+  }
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-  });
+  const showWindowSafely = () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  };
+
+  mainWindow.once('ready-to-show', showWindowSafely);
+  setTimeout(showWindowSafely, 2500);
 
   // Open external links in default OS browser (Chrome, Edge, etc.)
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http:') || url.startsWith('https:') || url.startsWith('mailto:')) {
+    if (
+      (url.startsWith('http:') || url.startsWith('https:') || url.startsWith('mailto:')) &&
+      (!localServerUrl || !url.startsWith(localServerUrl))
+    ) {
       shell.openExternal(url);
       return { action: 'deny' };
     }
@@ -59,7 +200,6 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(() => {
-    // Set minimal application menu
     Menu.setApplicationMenu(null);
     createWindow();
 
@@ -72,6 +212,14 @@ if (!gotTheLock) {
 }
 
 app.on('window-all-closed', () => {
+  if (localServer) {
+    try {
+      localServer.close();
+    } catch {
+      // ignore
+    }
+    localServer = null;
+  }
   if (process.platform !== 'darwin') {
     app.quit();
   }
