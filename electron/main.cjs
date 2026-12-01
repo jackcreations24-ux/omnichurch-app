@@ -13,6 +13,16 @@ try {
   // ignore if appData is unavailable
 }
 
+// Prevent Chromium storage partitioning from wiping Firebase OAuth sessionStorage initial state across redirects
+try {
+  app.commandLine.appendSwitch(
+    'disable-features',
+    'ThirdPartyStoragePartitioning,TrackingProtection3pcd,SameSiteByDefaultCookies,CookiesWithoutSameSiteMustBeSecure'
+  );
+} catch {
+  // ignore
+}
+
 function flushPersistentSessionData() {
   try {
     if (session && session.defaultSession && typeof session.defaultSession.flushStorageData === 'function') {
@@ -21,6 +31,47 @@ function flushPersistentSessionData() {
   } catch {
     // ignore
   }
+}
+
+function getCleanChromeUserAgent() {
+  try {
+    const rawUa = (session && session.defaultSession && session.defaultSession.getUserAgent()) || '';
+    if (rawUa) {
+      return rawUa
+        .replace(/\s*Electron\/[^\s]+/gi, '')
+        .replace(/\s*OmniChurch[^\s]*/gi, '')
+        .trim();
+    }
+  } catch {
+    // ignore
+  }
+  return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+}
+
+function isAuthPopupUrl(rawUrl) {
+  if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('about:blank')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    const host = (parsed.hostname || '').toLowerCase();
+    const pathname = (parsed.pathname || '').toLowerCase();
+    if (
+      host.endsWith('.firebaseapp.com') ||
+      host.endsWith('.web.app') ||
+      host === 'accounts.google.com' ||
+      host === 'accounts.youtube.com' ||
+      host.endsWith('.google.com') ||
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.gstatic.com') ||
+      pathname.startsWith('/__/auth/')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 let mainWindow = null;
@@ -50,7 +101,7 @@ function startEmbeddedDistServer(distDir) {
     try {
       const server = http.createServer((req, res) => {
         try {
-          const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+          const parsedUrl = new URL(req.url || '/', 'http://localhost');
           let relPath = decodeURIComponent(parsedUrl.pathname || '/').replace(/^\/+/, '');
           if (!relPath) relPath = 'index.html';
 
@@ -114,7 +165,8 @@ function startEmbeddedDistServer(distDir) {
           const addr = server.address();
           if (addr && typeof addr === 'object' && addr.port) {
             localServer = server;
-            resolve(`http://127.0.0.1:${addr.port}`);
+            // Use localhost so Firebase Auth always matches its pre-authorized localhost domain
+            resolve(`http://localhost:${addr.port}`);
           } else {
             resolve(null);
           }
@@ -156,11 +208,40 @@ function registerFileProtocolAssetRedirect(distDir) {
   }
 }
 
+function configureOAuthPopupHeaderRelaxation() {
+  try {
+    const cleanUa = getCleanChromeUserAgent();
+    session.defaultSession.setUserAgent(cleanUa);
+
+    session.defaultSession.webRequest.onHeadersReceived(
+      {
+        urls: [
+          'https://*.firebaseapp.com/*',
+          'https://*.web.app/*',
+          'https://accounts.google.com/*',
+        ],
+      },
+      (details, callback) => {
+        const responseHeaders = { ...(details.responseHeaders || {}) };
+        for (const key of Object.keys(responseHeaders)) {
+          if (key.toLowerCase() === 'cross-origin-opener-policy') {
+            delete responseHeaders[key];
+          }
+        }
+        callback({ responseHeaders });
+      }
+    );
+  } catch {
+    // ignore
+  }
+}
+
 async function createWindow() {
   const appVersion = packageJson.version || '1.1.0';
   const distDir = path.join(__dirname, '..', 'dist');
   const indexPath = path.join(distDir, 'index.html');
 
+  configureOAuthPopupHeaderRelaxation();
   registerFileProtocolAssetRedirect(distDir);
 
   if (!localServerUrl) {
@@ -184,6 +265,9 @@ async function createWindow() {
     show: false,
   });
 
+  const cleanUa = getCleanChromeUserAgent();
+  mainWindow.webContents.setUserAgent(cleanUa);
+
   if (localServerUrl) {
     mainWindow.loadURL(localServerUrl).catch(() => {
       mainWindow.loadFile(indexPath);
@@ -201,8 +285,32 @@ async function createWindow() {
   mainWindow.once('ready-to-show', showWindowSafely);
   setTimeout(showWindowSafely, 2500);
 
-  // Open external links in default OS browser (Chrome, Edge, etc.)
+  // Keep Firebase Auth / Google OAuth popups inside Electron so sessionStorage & window.opener remain intact,
+  // while opening regular external links in the user's default OS browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAuthPopupUrl(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 540,
+          height: 700,
+          center: true,
+          parent: mainWindow || undefined,
+          modal: false,
+          autoHideMenuBar: true,
+          title: 'Koneksyon Google — OmniChurch Pro',
+          backgroundColor: '#0F172A',
+          icon: path.join(__dirname, 'icon.png'),
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+          },
+        },
+      };
+    }
+
     if (
       (url.startsWith('http:') || url.startsWith('https:') || url.startsWith('mailto:')) &&
       (!localServerUrl || !url.startsWith(localServerUrl))
@@ -211,6 +319,15 @@ async function createWindow() {
       return { action: 'deny' };
     }
     return { action: 'allow' };
+  });
+
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    try {
+      childWindow.setMenuBarVisibility(false);
+      childWindow.webContents.setUserAgent(cleanUa);
+    } catch {
+      // ignore
+    }
   });
 
   mainWindow.on('close', () => {
