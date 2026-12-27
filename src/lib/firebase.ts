@@ -33,7 +33,7 @@ try {
   firestoreInstance = initializeFirestore(
     app,
     {
-      experimentalForceLongPolling: true,
+      experimentalAutoDetectLongPolling: true,
       ignoreUndefinedProperties: true,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
@@ -46,7 +46,7 @@ try {
     firestoreInstance = initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
         localCache: memoryLocalCache(),
       },
@@ -90,8 +90,6 @@ export async function measureFirestoreLatency(): Promise<{
     };
   }
 }
-
-measureFirestoreLatency().catch(() => {});
 
 export const auth: Auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();

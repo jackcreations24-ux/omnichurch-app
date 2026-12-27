@@ -147,17 +147,27 @@ function startEmbeddedDistServer(distDir) {
       });
 
       const PREFERRED_PORTS = [45789, 45790, 45791, 45792, 45793, 0];
+      const PRIMARY_PORT_RETRY_DELAYS_MS = [150, 300, 500, 800];
       let portIndex = 0;
+      let primaryRetryCount = 0;
 
       const tryListen = () => {
         const targetPort = PREFERRED_PORTS[portIndex] ?? 0;
         const onError = (err) => {
-          if (err && err.code === 'EADDRINUSE' && portIndex < PREFERRED_PORTS.length - 1) {
-            portIndex += 1;
-            tryListen();
-          } else {
-            resolve(null);
+          if (err && err.code === 'EADDRINUSE') {
+            if (portIndex === 0 && primaryRetryCount < PRIMARY_PORT_RETRY_DELAYS_MS.length) {
+              const delay = PRIMARY_PORT_RETRY_DELAYS_MS[primaryRetryCount];
+              primaryRetryCount += 1;
+              setTimeout(tryListen, delay);
+              return;
+            }
+            if (portIndex < PREFERRED_PORTS.length - 1) {
+              portIndex += 1;
+              tryListen();
+              return;
+            }
           }
+          resolve(null);
         };
         server.once('error', onError);
         server.listen(targetPort, '127.0.0.1', () => {
@@ -365,8 +375,26 @@ if (!gotTheLock) {
   });
 }
 
-app.on('before-quit', () => {
+let isFlushingBeforeQuit = false;
+
+app.on('before-quit', (event) => {
   flushPersistentSessionData();
+  if (localServer) {
+    try {
+      localServer.close();
+    } catch {
+      // ignore
+    }
+    localServer = null;
+  }
+  if (!isFlushingBeforeQuit) {
+    isFlushingBeforeQuit = true;
+    event.preventDefault();
+    setTimeout(() => {
+      flushPersistentSessionData();
+      app.quit();
+    }, 150);
+  }
 });
 
 app.on('window-all-closed', () => {

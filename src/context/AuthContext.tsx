@@ -444,6 +444,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (user) {
         const authUserData = buildAuthUserData(user);
         applyAuthenticatedUserState(authUserData, Boolean(user.emailVerified));
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(
+            new CustomEvent('firebase_auth_ready', {
+              detail: { uid: user.uid, emailVerified: Boolean(user.emailVerified) },
+            })
+          );
+        }
       } else {
         setDeveloperUser(null);
         // Preserve remembered admin session & cached admin profile across restarts or offline boot

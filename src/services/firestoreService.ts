@@ -1616,7 +1616,8 @@ export async function fetchInitialChurches(maxLimit: number = 25): Promise<Churc
  */
 export function subscribeToActiveChurch(
   churchId: string,
-  callback: (church: Church | null, meta?: FirestoreDocSnapshotMeta) => void
+  callback: (church: Church | null, meta?: FirestoreDocSnapshotMeta) => void,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const cleanId = (churchId || '').trim();
   if (!cleanId) return () => {};
@@ -1638,6 +1639,7 @@ export function subscribeToActiveChurch(
     },
     (err) => {
       console.warn('Firestore active church listener error:', err);
+      onError?.(err);
     }
   );
 }
@@ -1883,7 +1885,8 @@ export function subscribeToMemberVisitorVisits(
 export function subscribeToMembers(
   churchId: string,
   callback: (members: Member[], meta?: FirestoreSnapshotMeta) => void,
-  maxLimit: number = 300
+  maxLimit: number = 300,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const q = query(
     collection(db, MEMBERS_COL),
@@ -1905,6 +1908,7 @@ export function subscribeToMembers(
     },
     (err) => {
       console.warn('Firestore members listener error:', err);
+      onError?.(err);
     }
   );
 }
@@ -1912,7 +1916,8 @@ export function subscribeToMembers(
 export function subscribeToServices(
   churchId: string,
   callback: (services: ServiceSession[], meta?: FirestoreSnapshotMeta) => void,
-  maxLimit: number = 150
+  maxLimit: number = 150,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const q = query(
     collection(db, SERVICES_COL),
@@ -1934,6 +1939,7 @@ export function subscribeToServices(
     },
     (err) => {
       console.warn('Firestore services listener error:', err);
+      onError?.(err);
     }
   );
 }
@@ -1941,7 +1947,8 @@ export function subscribeToServices(
 export function subscribeToAnnouncements(
   churchId: string,
   callback: (announcements: Announcement[], meta?: FirestoreSnapshotMeta) => void,
-  maxLimit: number = 100
+  maxLimit: number = 100,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const q = query(
     collection(db, ANNOUNCEMENTS_COL),
@@ -1969,6 +1976,7 @@ export function subscribeToAnnouncements(
     },
     (err) => {
       console.warn('Firestore announcements listener error:', err);
+      onError?.(err);
     }
   );
 }
@@ -1976,7 +1984,8 @@ export function subscribeToAnnouncements(
 export function subscribeToAttendance(
   churchId: string,
   callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void,
-  maxLimit: number = 300
+  maxLimit: number = 300,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const q = query(
     collection(db, ATTENDANCE_COL),
@@ -1998,6 +2007,7 @@ export function subscribeToAttendance(
     },
     (err) => {
       console.warn('Firestore attendance listener error:', err);
+      onError?.(err);
     }
   );
 }

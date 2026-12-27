@@ -224,6 +224,50 @@ export function App() {
     return () => window.clearInterval(id);
   }, [adminBannerVerifCooldown > 0]);
   const lastAdminSyncKeyRef = reactExports.useRef<string>("");
+  const [realtimeRetryTick, setRealtimeRetryTick] = reactExports.useState(0);
+  const realtimeRetryCountRef = reactExports.useRef(0);
+  const realtimeRetryTimerRef = reactExports.useRef<number | null>(null);
+  const scheduleRealtimeRetry = reactExports.useCallback((err?: unknown) => {
+    const code = String((err as any)?.code || "").toLowerCase();
+    const message = String((err as any)?.message || err || "").toLowerCase();
+    const isRetryable =
+      !err ||
+      code.includes("permission-denied") ||
+      code.includes("unavailable") ||
+      code.includes("internal") ||
+      message.includes("permission-denied") ||
+      message.includes("unavailable");
+    if (!isRetryable || realtimeRetryCountRef.current >= 3) return;
+    if (realtimeRetryTimerRef.current !== null) return;
+    const delays = [1500, 4000, 10000];
+    const delayMs = delays[realtimeRetryCountRef.current] ?? 10000;
+    realtimeRetryCountRef.current += 1;
+    realtimeRetryTimerRef.current = window.setTimeout(() => {
+      realtimeRetryTimerRef.current = null;
+      setRealtimeRetryTick((prev) => prev + 1);
+    }, delayMs);
+  }, []);
+  reactExports.useEffect(() => {
+    const handleRecoverySignal = () => {
+      if (realtimeRetryTimerRef.current !== null) {
+        window.clearTimeout(realtimeRetryTimerRef.current);
+        realtimeRetryTimerRef.current = null;
+      }
+      realtimeRetryCountRef.current = 0;
+      lastAdminSyncKeyRef.current = "";
+      setRealtimeRetryTick((prev) => prev + 1);
+    };
+    window.addEventListener("online", handleRecoverySignal);
+    window.addEventListener("firebase_auth_ready", handleRecoverySignal);
+    return () => {
+      window.removeEventListener("online", handleRecoverySignal);
+      window.removeEventListener("firebase_auth_ready", handleRecoverySignal);
+      if (realtimeRetryTimerRef.current !== null) {
+        window.clearTimeout(realtimeRetryTimerRef.current);
+        realtimeRetryTimerRef.current = null;
+      }
+    };
+  }, []);
   const [activeChurchId, setActiveChurchId] = reactExports.useState(() => getSavedActiveChurchId());
   const [userRole, setUserRole] = reactExports.useState(() => getSavedActiveRole());
   const [activeMemberId, setActiveMemberId] = reactExports.useState(() => getSavedActiveMemberId());
@@ -1058,11 +1102,13 @@ export function App() {
         return finalChurch;
       });
       churchStore.setCurrentChurch(finalChurch);
+    }, (err) => {
+      scheduleRealtimeRetry(err);
     });
     return () => {
       unsubActiveChurch();
     };
-  }, [activeChurchId]);
+  }, [activeChurchId, googleUser?.uid, realtimeRetryTick, scheduleRealtimeRetry]);
   reactExports.useEffect(() => {
     if (allChurches.length > 0) {
       const found =
@@ -1123,16 +1169,19 @@ export function App() {
             setCurrentChurch(ownedChurch);
             churchStore.setCurrentChurch(ownedChurch);
           }
+        } else if (res.status === "offline_or_unauthenticated") {
+          lastAdminSyncKeyRef.current = "";
         }
       })
       .catch(() => {
-        // Non-fatal offline check
+        // Non-fatal offline check: clear key so online/auth recovery retries cleanly
+        lastAdminSyncKeyRef.current = "";
       });
 
     return () => {
       cancelled = true;
     };
-  }, [userRole, currentChurch?.id, googleUser?.uid, isEmailVerified]);
+  }, [userRole, currentChurch?.id, googleUser?.uid, isEmailVerified, realtimeRetryTick]);
   const currentChurchId = currentChurch == null ? void 0 : currentChurch.id;
   const currentChurchCode = currentChurch == null ? void 0 : currentChurch.code;
   const currentMember = members.find((m2) => m2.memberId === activeMemberId);
@@ -1169,9 +1218,48 @@ export function App() {
 
     const unsubs: Array<() => void> = [];
 
+    const flushPendingMembers = async (candidates: Member[]) => {
+      if (userRole !== "admin" || candidates.length === 0) return;
+      if (!auth.currentUser) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      if (hasPendingLocalUpload("church", churchId) && currentChurch) {
+        try {
+          await firestoreSaveChurch(currentChurch, {
+            deliberatePasscodeUpdate: Boolean(currentChurch.adminPasscode),
+          });
+          clearPendingLocalUpload("church", churchId);
+        } catch {}
+      } else {
+        await firestoreEnsureChurchExists(churchId, currentChurch);
+      }
+      for (const lm of candidates) {
+        const syncKey = `mem_${lm.id}`;
+        if (!syncedLocalIdsRef.current.has(syncKey)) {
+          syncedLocalIdsRef.current.add(syncKey);
+          firestoreAddMember(lm)
+            .then(() => clearPendingLocalUpload("member", lm.id))
+            .catch(() => {
+              syncedLocalIdsRef.current.delete(syncKey);
+            });
+        }
+      }
+    };
+
     if (isAdminOrReception) {
+      if (userRole === "admin" && auth.currentUser && (typeof navigator === "undefined" || navigator.onLine)) {
+        const initialPending = getMembersByChurch(churchId).filter((m2) =>
+          hasPendingLocalUpload("member", m2.id)
+        );
+        if (initialPending.length > 0) {
+          flushPendingMembers(initialPending).catch(() => {});
+        }
+      }
+
       unsubs.push(
         subscribeToMembers(churchId, (churchMembers, meta) => {
+          if (meta && !meta.fromCache) {
+            realtimeRetryCountRef.current = 0;
+          }
           const local = getMembersByChurch(churchId);
           const { merged: filteredClean, pendingToUpload } = reconcileServerSnapshotWithLocal({
             remoteItems: churchMembers,
@@ -1199,30 +1287,7 @@ export function App() {
             },
           });
           if (userRole === "admin" && pendingToUpload.length > 0) {
-            const flushPendingMembers = async () => {
-              if (hasPendingLocalUpload("church", churchId) && currentChurch) {
-                try {
-                  await firestoreSaveChurch(currentChurch, {
-                    deliberatePasscodeUpdate: Boolean(currentChurch.adminPasscode),
-                  });
-                  clearPendingLocalUpload("church", churchId);
-                } catch {}
-              } else {
-                await firestoreEnsureChurchExists(churchId, currentChurch);
-              }
-              for (const lm of pendingToUpload) {
-                const syncKey = `mem_${lm.id}`;
-                if (!syncedLocalIdsRef.current.has(syncKey)) {
-                  syncedLocalIdsRef.current.add(syncKey);
-                  firestoreAddMember(lm)
-                    .then(() => clearPendingLocalUpload("member", lm.id))
-                    .catch(() => {
-                      syncedLocalIdsRef.current.delete(syncKey);
-                    });
-                }
-              }
-            };
-            flushPendingMembers().catch(() => {});
+            flushPendingMembers(pendingToUpload).catch(() => {});
           }
           setMembers(filteredClean);
           churchStore.setMembers(filteredClean);
@@ -1234,6 +1299,8 @@ export function App() {
               !isMemberMarkedDeleted(m2)
           );
           saveToStorage(STORAGE_KEYS.MEMBERS, [...allOtherMembers, ...filteredClean]);
+        }, 300, (err) => {
+          scheduleRealtimeRetry(err);
         })
       );
 
@@ -1259,6 +1326,8 @@ export function App() {
               !isAttendanceMarkedDeleted(att.id)
           );
           saveToStorage(STORAGE_KEYS.ATTENDANCE, [...allOtherAttendance, ...filteredAtt]);
+        }, 300, (err) => {
+          scheduleRealtimeRetry(err);
         })
       );
     } else if (isLoggedInRegularMember && currentMemberDocId) {
@@ -1400,6 +1469,8 @@ export function App() {
             !isServiceMarkedDeleted(s3.id)
         );
         saveToStorage(STORAGE_KEYS.SERVICES, [...allOtherServices, ...filteredServices]);
+      }, 150, (err) => {
+        scheduleRealtimeRetry(err);
       })
     );
 
@@ -1444,6 +1515,8 @@ export function App() {
             !isAnnouncementMarkedDeleted(a2.id)
         );
         saveToStorage(STORAGE_KEYS.ANNOUNCEMENTS, [...allOtherAnnouncements, ...deduplicated]);
+      }, 100, (err) => {
+        scheduleRealtimeRetry(err);
       })
     );
 
@@ -1459,6 +1532,10 @@ export function App() {
     isReceptionMember,
     canCreateServicesMember,
     canPublishAnnouncementsMember,
+    googleUser?.uid,
+    isEmailVerified,
+    realtimeRetryTick,
+    scheduleRealtimeRetry,
   ]);
   reactExports.useEffect(() => {
     if (userRole !== "member" || !currentChurchId || !currentMemberDocId || !activeMemberId) {
