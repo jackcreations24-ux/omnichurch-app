@@ -10,10 +10,15 @@ import {
   onSnapshot,
   query,
   where,
+  orderBy,
   limit,
+  startAfter,
+  documentId,
   writeBatch,
+  runTransaction,
   serverTimestamp,
   increment,
+  DocumentSnapshot,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
@@ -1794,11 +1799,16 @@ export function subscribeToSingleMember(
 export function subscribeToMemberAttendance(
   memberDbId: string,
   churchId: string,
-  callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void
+  callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 150
 ): Unsubscribe {
   const cleanMemberDbId = (memberDbId || '').trim();
   if (!cleanMemberDbId) return () => {};
-  const q = query(collection(db, ATTENDANCE_COL), where('memberDbId', '==', cleanMemberDbId));
+  const q = query(
+    collection(db, ATTENDANCE_COL),
+    where('memberDbId', '==', cleanMemberDbId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -1831,7 +1841,8 @@ export function subscribeToMemberVisitorVisits(
   memberDbId: string,
   memberCode: string,
   homeChurchId: string,
-  callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void
+  callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 100
 ): Unsubscribe {
   const cleanMemberDbId = (memberDbId || '').trim();
   const cleanMemberCode = (memberCode || '').trim().toUpperCase();
@@ -1840,7 +1851,11 @@ export function subscribeToMemberVisitorVisits(
 
   const primaryField = cleanMemberDbId ? 'memberDbId' : 'memberId';
   const primaryValue = cleanMemberDbId || cleanMemberCode;
-  const q = query(collection(db, ATTENDANCE_COL), where(primaryField, '==', primaryValue));
+  const q = query(
+    collection(db, ATTENDANCE_COL),
+    where(primaryField, '==', primaryValue),
+    limit(Math.max(1, maxLimit))
+  );
 
   return onSnapshot(
     q,
@@ -1867,9 +1882,14 @@ export function subscribeToMemberVisitorVisits(
 
 export function subscribeToMembers(
   churchId: string,
-  callback: (members: Member[], meta?: FirestoreSnapshotMeta) => void
+  callback: (members: Member[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 300
 ): Unsubscribe {
-  const q = query(collection(db, MEMBERS_COL), where('churchId', '==', churchId));
+  const q = query(
+    collection(db, MEMBERS_COL),
+    where('churchId', '==', churchId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -1891,9 +1911,14 @@ export function subscribeToMembers(
 
 export function subscribeToServices(
   churchId: string,
-  callback: (services: ServiceSession[], meta?: FirestoreSnapshotMeta) => void
+  callback: (services: ServiceSession[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 150
 ): Unsubscribe {
-  const q = query(collection(db, SERVICES_COL), where('churchId', '==', churchId));
+  const q = query(
+    collection(db, SERVICES_COL),
+    where('churchId', '==', churchId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -1915,9 +1940,14 @@ export function subscribeToServices(
 
 export function subscribeToAnnouncements(
   churchId: string,
-  callback: (announcements: Announcement[], meta?: FirestoreSnapshotMeta) => void
+  callback: (announcements: Announcement[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 100
 ): Unsubscribe {
-  const q = query(collection(db, ANNOUNCEMENTS_COL), where('churchId', '==', churchId));
+  const q = query(
+    collection(db, ANNOUNCEMENTS_COL),
+    where('churchId', '==', churchId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -1945,9 +1975,14 @@ export function subscribeToAnnouncements(
 
 export function subscribeToAttendance(
   churchId: string,
-  callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void
+  callback: (records: AttendanceRecord[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 300
 ): Unsubscribe {
-  const q = query(collection(db, ATTENDANCE_COL), where('churchId', '==', churchId));
+  const q = query(
+    collection(db, ATTENDANCE_COL),
+    where('churchId', '==', churchId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -1969,9 +2004,14 @@ export function subscribeToAttendance(
 
 export function subscribeToAnnouncementComments(
   churchId: string,
-  callback: (comments: AnnouncementComment[], meta?: FirestoreSnapshotMeta) => void
+  callback: (comments: AnnouncementComment[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 200
 ): Unsubscribe {
-  const q = query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('churchId', '==', churchId));
+  const q = query(
+    collection(db, ANNOUNCEMENT_COMMENTS_COL),
+    where('churchId', '==', churchId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -2041,13 +2081,24 @@ export function subscribeToAnnouncementComments(
  */
 export function subscribeToAllAnnouncementCommentsGlobal(
   callback: (comments: AnnouncementComment[], meta?: FirestoreSnapshotMeta) => void,
-  churchIdFilter?: string
+  churchIdFilter?: string,
+  maxLimit: number = 150
 ): Unsubscribe {
   const cleanFilter = (churchIdFilter || '').trim();
+  const safeLimit = Math.max(1, Math.min(500, maxLimit));
   const q =
     cleanFilter && cleanFilter !== 'ALL'
-      ? query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('churchId', '==', cleanFilter))
-      : query(collection(db, ANNOUNCEMENT_COMMENTS_COL));
+      ? query(
+          collection(db, ANNOUNCEMENT_COMMENTS_COL),
+          where('churchId', '==', cleanFilter),
+          orderBy('createdAt', 'desc'),
+          limit(safeLimit)
+        )
+      : query(
+          collection(db, ANNOUNCEMENT_COMMENTS_COL),
+          orderBy('createdAt', 'desc'),
+          limit(safeLimit)
+        );
 
   return onSnapshot(
     q,
@@ -2114,9 +2165,14 @@ export function subscribeToAllAnnouncementCommentsGlobal(
 
 export function subscribeToAnnouncementReactions(
   churchId: string,
-  callback: (reactions: AnnouncementReactionDoc[], meta?: FirestoreSnapshotMeta) => void
+  callback: (reactions: AnnouncementReactionDoc[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 300
 ): Unsubscribe {
-  const q = query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('churchId', '==', churchId));
+  const q = query(
+    collection(db, ANNOUNCEMENT_REACTIONS_COL),
+    where('churchId', '==', churchId),
+    limit(Math.max(1, maxLimit))
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -2158,20 +2214,43 @@ export function subscribeToMemberNotifications(
   churchId: string,
   member: Member | null | undefined,
   church: Church | null | undefined,
-  callback: (notifications: FirestoreNotificationDoc[], meta?: FirestoreSnapshotMeta) => void
+  callback: (notifications: FirestoreNotificationDoc[], meta?: FirestoreSnapshotMeta) => void,
+  maxLimit: number = 100
 ): Unsubscribe {
   if (!churchId || !member || isExcludedAdminRecipient(member, church)) {
     callback([], { fromCache: false, hasPendingWrites: false, removedIds: [] });
     return () => {};
   }
 
-  const candidateUserIds = new Set(
-    [(member as any).userId, member.id, member.memberId]
-      .filter(Boolean)
-      .map((v) => String(v).trim())
-  );
+  const candidateUserIdsList = Array.from(
+    new Set(
+      [auth.currentUser?.uid, (member as any).userId, member.id, member.memberId]
+        .filter(Boolean)
+        .map((v) => String(v).trim())
+    )
+  ).slice(0, 10);
 
-  const q = query(collection(db, NOTIFICATIONS_COL), where('churchId', '==', churchId));
+  if (candidateUserIdsList.length === 0) {
+    callback([], { fromCache: false, hasPendingWrites: false, removedIds: [] });
+    return () => {};
+  }
+
+  const candidateUserIds = new Set(candidateUserIdsList);
+
+  const q =
+    candidateUserIdsList.length === 1
+      ? query(
+          collection(db, NOTIFICATIONS_COL),
+          where('churchId', '==', churchId),
+          where('userId', '==', candidateUserIdsList[0]),
+          limit(Math.max(1, maxLimit))
+        )
+      : query(
+          collection(db, NOTIFICATIONS_COL),
+          where('churchId', '==', churchId),
+          where('userId', 'in', candidateUserIdsList),
+          limit(Math.max(1, maxLimit))
+        );
   return onSnapshot(
     q,
     (snap) => {
@@ -3081,131 +3160,92 @@ export async function firestoreDeleteMember(
     if (cleanMemberId) memberDocRefsToDelete.add(cleanMemberId);
     if (resolvedMemberCode) memberDocRefsToDelete.add(resolvedMemberCode);
 
+    const buildScopedQueries = (colName: string, fieldChecks: Array<[string, string | undefined]>) => {
+      const queries = [];
+      for (const [field, val] of fieldChecks) {
+        if (!val) continue;
+        queries.push(
+          resolvedChurchId
+            ? query(collection(db, colName), where('churchId', '==', resolvedChurchId), where(field, '==', val), limit(300))
+            : query(collection(db, colName), where(field, '==', val), limit(300))
+        );
+      }
+      return queries;
+    };
+
     try {
-      const memCol = collection(db, MEMBERS_COL);
-      const qMem = resolvedChurchId ? query(memCol, where('churchId', '==', resolvedChurchId)) : memCol;
-      const memSnap = await getDocs(qMem);
-      memSnap.forEach((d) => {
-        const data = d.data() as Member;
-        const matchId = data.id === cleanMemberId || (resolvedMemberCode && data.id === resolvedMemberCode);
-        const matchCode = data.memberId === cleanMemberId || (resolvedMemberCode && data.memberId === resolvedMemberCode);
-        const matchBarcode = resolvedBarcodeToken && data.barcodeToken === resolvedBarcodeToken;
-        const matchName =
-          resolvedFullName &&
-          data.fullName &&
-          data.fullName.trim().toLowerCase() === resolvedFullName.trim().toLowerCase();
-        if (
-          matchId ||
-          matchCode ||
-          matchBarcode ||
-          matchName ||
-          d.id === cleanMemberId ||
-          (resolvedMemberCode && d.id === resolvedMemberCode)
-        ) {
-          memberDocRefsToDelete.add(d.id);
-        }
+      const memQueries = buildScopedQueries(MEMBERS_COL, [
+        ['id', cleanMemberId],
+        ['memberId', cleanMemberId],
+        ['memberId', resolvedMemberCode],
+        ['barcodeToken', resolvedBarcodeToken],
+      ]);
+      const memSnaps = await Promise.all(memQueries.map((q) => getDocs(q).catch(() => null)));
+      memSnaps.forEach((snap) => {
+        snap?.forEach((d) => memberDocRefsToDelete.add(d.id));
       });
     } catch (searchErr) {
       console.warn('Error querying members collection for delete:', searchErr);
     }
 
-    for (const docId of memberDocRefsToDelete) {
-      try {
-        await deleteDoc(doc(db, MEMBERS_COL, docId));
-      } catch (delErr) {
-        console.warn(`Error deleting member doc ${docId}:`, delErr);
-      }
-    }
+    const memberRefs = Array.from(memberDocRefsToDelete).map((docId) => doc(db, MEMBERS_COL, docId));
+    await commitDeleteDocRefsInChunks(memberRefs).catch((delErr) => {
+      console.warn('Error batch deleting member docs:', delErr);
+    });
 
     try {
-      const attCol = collection(db, ATTENDANCE_COL);
-      const qAtt = resolvedChurchId ? query(attCol, where('churchId', '==', resolvedChurchId)) : attCol;
-      const attSnap = await getDocs(qAtt);
-      if (!attSnap.empty) {
-        const toDeleteDocs: any[] = [];
-        attSnap.forEach((d) => {
-          const data = d.data() as any;
-          const matchDbId = data.memberDbId === cleanMemberId;
-          const matchMemberId =
-            data.memberId === cleanMemberId || (resolvedMemberCode && data.memberId === resolvedMemberCode);
-          const matchBarcode = resolvedBarcodeToken && data.barcodeToken === resolvedBarcodeToken;
-          const matchName =
-            resolvedFullName &&
-            data.memberName &&
-            data.memberName.trim().toLowerCase() === resolvedFullName.trim().toLowerCase();
-          if (matchDbId || matchMemberId || matchBarcode || matchName) {
-            toDeleteDocs.push(d.ref);
-          }
-        });
-        for (let i = 0; i < toDeleteDocs.length; i += 400) {
-          const batch = writeBatch(db);
-          const slice = toDeleteDocs.slice(i, i + 400);
-          slice.forEach((r) => batch.delete(r));
-          await batch.commit();
-        }
-        deletedScansCount = toDeleteDocs.length;
+      const attQueries = buildScopedQueries(ATTENDANCE_COL, [
+        ['memberDbId', cleanMemberId],
+        ['memberId', cleanMemberId],
+        ['memberId', resolvedMemberCode],
+        ['barcodeToken', resolvedBarcodeToken],
+      ]);
+      const attSnaps = await Promise.all(attQueries.map((q) => getDocs(q).catch(() => null)));
+      const toDeleteAttMap = new Map<string, any>();
+      attSnaps.forEach((snap) => {
+        snap?.forEach((d) => toDeleteAttMap.set(d.ref.path, d.ref));
+      });
+      if (toDeleteAttMap.size > 0) {
+        deletedScansCount = await commitDeleteDocRefsInChunks(Array.from(toDeleteAttMap.values()));
       }
     } catch (attErr) {
       console.warn('Firestore cascade delete attendance error:', attErr);
     }
 
     try {
-      const commCol = collection(db, ANNOUNCEMENT_COMMENTS_COL);
-      const qComm = resolvedChurchId ? query(commCol, where('churchId', '==', resolvedChurchId)) : commCol;
-      const commSnap = await getDocs(qComm);
-      if (!commSnap.empty) {
-        const toDeleteDocs: any[] = [];
-        commSnap.forEach((d) => {
-          const data = d.data() as any;
-          const authorVal = data.userName || data.author || '';
-          const matchAuthor =
-            resolvedFullName &&
-            authorVal &&
-            authorVal.trim().toLowerCase() === resolvedFullName.trim().toLowerCase();
-          const matchId =
-            data.userId === cleanMemberId ||
-            data.authorMemberId === cleanMemberId ||
-            data.memberId === cleanMemberId ||
-            (resolvedMemberCode && (data.userId === resolvedMemberCode || data.memberId === resolvedMemberCode));
-          if (matchAuthor || matchId) {
-            toDeleteDocs.push(d.ref);
-          }
-        });
-        for (let i = 0; i < toDeleteDocs.length; i += 400) {
-          const batch = writeBatch(db);
-          const slice = toDeleteDocs.slice(i, i + 400);
-          slice.forEach((r) => batch.delete(r));
-          await batch.commit();
-        }
-        deletedCommentsCount = toDeleteDocs.length;
+      const commQueries = buildScopedQueries(ANNOUNCEMENT_COMMENTS_COL, [
+        ['userId', cleanMemberId],
+        ['userId', resolvedMemberCode],
+        ['memberId', cleanMemberId],
+        ['memberId', resolvedMemberCode],
+        ['authorMemberId', cleanMemberId],
+      ]);
+      const commSnaps = await Promise.all(commQueries.map((q) => getDocs(q).catch(() => null)));
+      const toDeleteCommMap = new Map<string, any>();
+      commSnaps.forEach((snap) => {
+        snap?.forEach((d) => toDeleteCommMap.set(d.ref.path, d.ref));
+      });
+      if (toDeleteCommMap.size > 0) {
+        deletedCommentsCount = await commitDeleteDocRefsInChunks(Array.from(toDeleteCommMap.values()));
       }
     } catch (commErr) {
       console.warn('Firestore cascade delete comments error:', commErr);
     }
 
     try {
-      const reactCol = collection(db, ANNOUNCEMENT_REACTIONS_COL);
-      const qReact = resolvedChurchId ? query(reactCol, where('churchId', '==', resolvedChurchId)) : reactCol;
-      const reactSnap = await getDocs(qReact);
-      if (!reactSnap.empty) {
-        const toDeleteDocs: any[] = [];
-        reactSnap.forEach((d) => {
-          const data = d.data() as any;
-          const matchMember =
-            data.userId === cleanMemberId ||
-            data.memberId === cleanMemberId ||
-            (resolvedMemberCode && (data.userId === resolvedMemberCode || data.memberId === resolvedMemberCode));
-          if (matchMember) {
-            toDeleteDocs.push(d.ref);
-          }
-        });
-        for (let i = 0; i < toDeleteDocs.length; i += 400) {
-          const batch = writeBatch(db);
-          const slice = toDeleteDocs.slice(i, i + 400);
-          slice.forEach((r) => batch.delete(r));
-          await batch.commit();
-        }
-        deletedReactionsCount = toDeleteDocs.length;
+      const reactQueries = buildScopedQueries(ANNOUNCEMENT_REACTIONS_COL, [
+        ['userId', cleanMemberId],
+        ['userId', resolvedMemberCode],
+        ['memberId', cleanMemberId],
+        ['memberId', resolvedMemberCode],
+      ]);
+      const reactSnaps = await Promise.all(reactQueries.map((q) => getDocs(q).catch(() => null)));
+      const toDeleteReactMap = new Map<string, any>();
+      reactSnaps.forEach((snap) => {
+        snap?.forEach((d) => toDeleteReactMap.set(d.ref.path, d.ref));
+      });
+      if (toDeleteReactMap.size > 0) {
+        deletedReactionsCount = await commitDeleteDocRefsInChunks(Array.from(toDeleteReactMap.values()));
       }
     } catch (reactErr) {
       console.warn('Firestore cascade delete reactions error:', reactErr);
@@ -3221,16 +3261,47 @@ export async function firestoreBatchDeleteMembers(
   memberIds: string[],
   churchId?: string
 ): Promise<{ deletedMembersCount: number }> {
-  let count = 0;
-  for (const mid of memberIds) {
-    try {
-      await firestoreDeleteMember(mid, churchId);
-      count++;
-    } catch (err) {
-      console.warn(`Error batch deleting member ${mid}:`, err);
+  const cleanIds = Array.from(new Set((memberIds || []).map((id) => (id || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return { deletedMembersCount: 0 };
+
+  const resolvedChurchId = (churchId && churchId !== 'ALL' ? churchId.trim() : '') || undefined;
+  const CHUNK_IN = 30;
+  const refsToDelete = new Map<string, any>();
+
+  cleanIds.forEach((id) => {
+    const ref = doc(db, MEMBERS_COL, id);
+    refsToDelete.set(ref.path, ref);
+  });
+
+  try {
+    for (let i = 0; i < cleanIds.length; i += CHUNK_IN) {
+      const slice = cleanIds.slice(i, i + CHUNK_IN);
+      const qAtt = resolvedChurchId
+        ? query(collection(db, ATTENDANCE_COL), where('churchId', '==', resolvedChurchId), where('memberDbId', 'in', slice))
+        : query(collection(db, ATTENDANCE_COL), where('memberDbId', 'in', slice));
+      const qComm = resolvedChurchId
+        ? query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('churchId', '==', resolvedChurchId), where('userId', 'in', slice))
+        : query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('userId', 'in', slice));
+      const qReact = resolvedChurchId
+        ? query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('churchId', '==', resolvedChurchId), where('userId', 'in', slice))
+        : query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('userId', 'in', slice));
+
+      const snaps = await Promise.all([
+        getDocs(qAtt).catch(() => null),
+        getDocs(qComm).catch(() => null),
+        getDocs(qReact).catch(() => null),
+      ]);
+      snaps.forEach((snap) => {
+        snap?.forEach((d) => refsToDelete.set(d.ref.path, d.ref));
+      });
     }
+
+    await commitDeleteDocRefsInChunks(Array.from(refsToDelete.values()));
+    return { deletedMembersCount: cleanIds.length };
+  } catch (err) {
+    console.warn('Error batch deleting members:', err);
+    return { deletedMembersCount: 0 };
   }
-  return { deletedMembersCount: count };
 }
 
 /**
@@ -3349,6 +3420,56 @@ export async function firestoreSetNotificationReadStateById(
       });
     }
   } catch {}
+}
+
+/**
+ * Batch-updates read state for multiple notification doc IDs using chunked documentId() lookups + writeBatch commits.
+ * Eliminates N sequential getDoc + updateDoc round trips when marking all notifications as read.
+ */
+export async function firestoreBatchSetNotificationsReadState(
+  notifIds: string[],
+  isRead: boolean,
+  churchId?: string
+): Promise<number> {
+  if (isUnitTestRuntime()) return 0;
+  const uniqueIds = Array.from(new Set((notifIds || []).map((id) => (id || '').trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  let updated = 0;
+  const nowIso = new Date().toISOString();
+  const LOOKUP_CHUNK = 30;
+  const refsToUpdate: any[] = [];
+
+  try {
+    for (let i = 0; i < uniqueIds.length; i += LOOKUP_CHUNK) {
+      const slice = uniqueIds.slice(i, i + LOOKUP_CHUNK);
+      const q = churchId
+        ? query(collection(db, NOTIFICATIONS_COL), where('churchId', '==', churchId), where(documentId(), 'in', slice))
+        : query(collection(db, NOTIFICATIONS_COL), where(documentId(), 'in', slice));
+      const snap = await getDocs(q).catch(() => null);
+      snap?.forEach((d) => {
+        const data = d.data() as Record<string, any>;
+        const currentIsRead = Boolean(data?.isRead);
+        const currentRead = data?.read === undefined ? currentIsRead : Boolean(data?.read);
+        if (currentIsRead !== isRead || currentRead !== isRead) {
+          refsToUpdate.push(d.ref);
+        }
+      });
+    }
+
+    for (let i = 0; i < refsToUpdate.length; i += 400) {
+      const batch = writeBatch(db);
+      const slice = refsToUpdate.slice(i, i + 400);
+      slice.forEach((ref) => {
+        batch.update(ref, { isRead, read: isRead, updatedAt: nowIso });
+      });
+      await batch.commit();
+      updated += slice.length;
+    }
+  } catch (err) {
+    console.warn('firestoreBatchSetNotificationsReadState warning:', err);
+  }
+  return updated;
 }
 
 export async function firestoreMarkNotificationReadById(notifId: string): Promise<void> {
@@ -3601,14 +3722,14 @@ export async function firestoreDeleteService(
     try {
       const feedId = `srv-feed-${cleanId}`;
       const [commT1, commT2, commA1, commA2, reactT1, reactT2, reactA1, reactA2] = await Promise.all([
-        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('targetId', '==', cleanId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('targetId', '==', feedId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('announcementId', '==', cleanId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('announcementId', '==', feedId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('targetId', '==', cleanId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('targetId', '==', feedId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('announcementId', '==', cleanId))),
-        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('announcementId', '==', feedId))),
+        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('targetId', '==', cleanId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('targetId', '==', feedId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('announcementId', '==', cleanId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('announcementId', '==', feedId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('targetId', '==', cleanId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('targetId', '==', feedId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('announcementId', '==', cleanId), limit(500))),
+        getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('announcementId', '==', feedId), limit(500))),
       ]);
 
       const refsToDelete = new Map<string, any>();
@@ -3621,20 +3742,22 @@ export async function firestoreDeleteService(
         const notifPrefix = `notif_service_${cleanTargetId}_`;
         try {
           const notifSnap = await getDocs(
-            query(collection(db, NOTIFICATIONS_COL), where('churchId', '==', resolvedChurchId))
+            query(
+              collection(db, NOTIFICATIONS_COL),
+              where('churchId', '==', resolvedChurchId),
+              where(documentId(), '>=', notifPrefix),
+              where(documentId(), '<', `${notifPrefix}\uf8ff`),
+              limit(500)
+            )
           );
-          notifSnap.forEach((d) => {
-            if (d.id.startsWith(notifPrefix)) {
-              refsToDelete.set(d.ref.path, d.ref);
-            }
-          });
+          notifSnap.forEach((d) => refsToDelete.set(d.ref.path, d.ref));
         } catch {}
       }
 
       if (options?.deleteRelatedAttendance) {
         try {
           const attSnap = await getDocs(
-            query(collection(db, ATTENDANCE_COL), where('serviceId', '==', cleanId))
+            query(collection(db, ATTENDANCE_COL), where('serviceId', '==', cleanId), limit(500))
           );
           attSnap.forEach((d) => refsToDelete.set(d.ref.path, d.ref));
         } catch {}
@@ -3806,10 +3929,10 @@ export async function firestoreDeleteAnnouncement(annId: string): Promise<void> 
 
   try {
     const [commentsByTarget, commentsByAnn, reactionsByTarget, reactionsByAnn] = await Promise.all([
-      getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('targetId', '==', cleanId))),
-      getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('announcementId', '==', cleanId))),
-      getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('targetId', '==', cleanId))),
-      getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('announcementId', '==', cleanId))),
+      getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('targetId', '==', cleanId), limit(500))),
+      getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where('announcementId', '==', cleanId), limit(500))),
+      getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('targetId', '==', cleanId), limit(500))),
+      getDocs(query(collection(db, ANNOUNCEMENT_REACTIONS_COL), where('announcementId', '==', cleanId), limit(500))),
     ]);
 
     const refsToDelete = new Map<string, any>();
@@ -3823,13 +3946,15 @@ export async function firestoreDeleteAnnouncement(annId: string): Promise<void> 
       const notifPrefix = `notif_announcement_${cleanTargetId}_`;
       try {
         const notifSnap = await getDocs(
-          query(collection(db, NOTIFICATIONS_COL), where('churchId', '==', resolvedChurchId))
+          query(
+            collection(db, NOTIFICATIONS_COL),
+            where('churchId', '==', resolvedChurchId),
+            where(documentId(), '>=', notifPrefix),
+            where(documentId(), '<', `${notifPrefix}\uf8ff`),
+            limit(500)
+          )
         );
-        notifSnap.forEach((d) => {
-          if (d.id.startsWith(notifPrefix)) {
-            refsToDelete.set(d.ref.path, d.ref);
-          }
-        });
+        notifSnap.forEach((d) => refsToDelete.set(d.ref.path, d.ref));
       } catch {}
     }
 
@@ -3908,15 +4033,25 @@ export async function firestoreAddAnnouncementComment(
   if (!payload || !comment.id) return;
 
   const ref = doc(db, ANNOUNCEMENT_COMMENTS_COL, comment.id);
-  await setDoc(ref, sanitizeForFirestore(payload));
+  const sanitizedPayload = sanitizeForFirestore(payload);
+  const isServiceFeedTarget = payload.targetId.startsWith('srv-feed-');
 
-  try {
-    const annRef = doc(db, ANNOUNCEMENTS_COL, payload.targetId);
-    await updateDoc(annRef, {
-      commentsCount: increment(1),
-      updatedAt: serverTimestamp(),
-    });
-  } catch {}
+  if (!isServiceFeedTarget) {
+    try {
+      const batch = writeBatch(db);
+      batch.set(ref, sanitizedPayload);
+      batch.update(doc(db, ANNOUNCEMENTS_COL, payload.targetId), {
+        commentsCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return;
+    } catch {
+      // Fallback to writing comment alone if announcement doc does not exist (e.g. service feed item)
+    }
+  }
+
+  await setDoc(ref, sanitizedPayload);
 }
 
 /**
@@ -3957,37 +4092,69 @@ export async function firestoreDeleteAnnouncementComment(
       }
     } catch {}
   }
-  await deleteDoc(ref);
-  if (resolvedTargetId) {
+
+  if (resolvedTargetId && !resolvedTargetId.startsWith('srv-feed-')) {
     try {
-      const annRef = doc(db, ANNOUNCEMENTS_COL, resolvedTargetId);
-      const annSnap = await getDoc(annRef);
-      if (annSnap.exists()) {
-        const currentCount = typeof annSnap.data().commentsCount === 'number' ? annSnap.data().commentsCount : 1;
-        await updateDoc(annRef, {
-          commentsCount: Math.max(0, currentCount - 1),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch {}
+      const batch = writeBatch(db);
+      batch.delete(ref);
+      batch.update(doc(db, ANNOUNCEMENTS_COL, resolvedTargetId), {
+        commentsCount: increment(-1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return;
+    } catch {
+      // Fallback if target announcement doc does not exist
+    }
   }
+
+  await deleteDoc(ref);
 }
 
 export async function firestoreBulkDeleteAnnouncementComments(
   commentIds: string[]
 ): Promise<number> {
-  if (!Array.isArray(commentIds) || commentIds.length === 0) return 0;
-  let deleted = 0;
-  for (const rawId of commentIds) {
-    const cleanId = (rawId || '').trim();
-    if (!cleanId) continue;
+  const cleanIds = Array.from(new Set((commentIds || []).map((id) => (id || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return 0;
+
+  const targetCounts = new Map<string, number>();
+  const existingRefs: any[] = [];
+  const LOOKUP_CHUNK = 30;
+
+  for (let i = 0; i < cleanIds.length; i += LOOKUP_CHUNK) {
+    const slice = cleanIds.slice(i, i + LOOKUP_CHUNK);
+    const snap = await getDocs(
+      query(collection(db, ANNOUNCEMENT_COMMENTS_COL), where(documentId(), 'in', slice))
+    ).catch(() => null);
+    snap?.forEach((d) => {
+      existingRefs.push(d.ref);
+      const raw = d.data() as Record<string, any>;
+      const tid = String(raw?.targetId || raw?.announcementId || '').trim();
+      if (tid && !tid.startsWith('srv-feed-')) {
+        targetCounts.set(tid, (targetCounts.get(tid) || 0) + 1);
+      }
+    });
+  }
+
+  const deleted = await commitDeleteDocRefsInChunks(existingRefs);
+
+  // Decrement each affected announcement's commentsCount in a single batch (best-effort)
+  const targetEntries = Array.from(targetCounts.entries());
+  for (let i = 0; i < targetEntries.length; i += 400) {
     try {
-      await firestoreDeleteAnnouncementComment(cleanId);
-      deleted++;
-    } catch (err) {
-      console.warn(`Failed to delete comment ${cleanId}:`, err);
+      const batch = writeBatch(db);
+      targetEntries.slice(i, i + 400).forEach(([tid, count]) => {
+        batch.update(doc(db, ANNOUNCEMENTS_COL, tid), {
+          commentsCount: increment(-count),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch {
+      // Individual target doc may not exist (e.g. service feed)
     }
   }
+
   return deleted;
 }
 
@@ -4003,34 +4170,35 @@ export async function firestoreSetAnnouncementReaction(
   if (!cleanTargetId || !churchId) return;
 
   const reactionId = `${cleanTargetId}_${cleanUserId}`;
-  const ref = doc(db, ANNOUNCEMENT_REACTIONS_COL, reactionId);
-
-  let existedBefore = false;
-  try {
-    const existingSnap = await getDoc(ref);
-    existedBefore = existingSnap.exists();
-  } catch {}
-
+  const reactionRef = doc(db, ANNOUNCEMENT_REACTIONS_COL, reactionId);
   const normalizedType = normalizeReactionType(reactionType);
-  const payload = {
+  const payload = sanitizeForFirestore({
     targetId: cleanTargetId,
     churchId: churchId.trim(),
     userId: cleanUserId,
     userName: (userName || userId || 'Manm').trim().slice(0, 150),
     reactionType: normalizedType,
     createdAt: serverTimestamp(),
-  };
-  await setDoc(ref, sanitizeForFirestore(payload));
+  });
+  const isServiceFeedTarget = cleanTargetId.startsWith('srv-feed-');
 
-  if (!existedBefore) {
-    try {
+  await runTransaction(db, async (tx) => {
+    const existingSnap = await tx.get(reactionRef);
+    const existedBefore = existingSnap.exists();
+    if (!existedBefore && !isServiceFeedTarget) {
       const annRef = doc(db, ANNOUNCEMENTS_COL, cleanTargetId);
-      await updateDoc(annRef, {
-        reactionsCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-    } catch {}
-  }
+      const annSnap = await tx.get(annRef);
+      tx.set(reactionRef, payload);
+      if (annSnap.exists()) {
+        tx.update(annRef, {
+          reactionsCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+    tx.set(reactionRef, payload);
+  });
 }
 
 export async function firestoreRemoveAnnouncementReaction(
@@ -4042,29 +4210,27 @@ export async function firestoreRemoveAnnouncementReaction(
   if (!cleanTargetId) return;
 
   const reactionId = `${cleanTargetId}_${cleanUserId}`;
-  const ref = doc(db, ANNOUNCEMENT_REACTIONS_COL, reactionId);
+  const reactionRef = doc(db, ANNOUNCEMENT_REACTIONS_COL, reactionId);
+  const isServiceFeedTarget = cleanTargetId.startsWith('srv-feed-');
 
-  let existedBefore = false;
-  try {
-    const existingSnap = await getDoc(ref);
-    existedBefore = existingSnap.exists();
-  } catch {}
-
-  await deleteDoc(ref);
-
-  if (existedBefore) {
-    try {
+  await runTransaction(db, async (tx) => {
+    const existingSnap = await tx.get(reactionRef);
+    if (!existingSnap.exists()) return;
+    if (!isServiceFeedTarget) {
       const annRef = doc(db, ANNOUNCEMENTS_COL, cleanTargetId);
-      const annSnap = await getDoc(annRef);
+      const annSnap = await tx.get(annRef);
+      tx.delete(reactionRef);
       if (annSnap.exists()) {
-        const currentCount = typeof annSnap.data().reactionsCount === 'number' ? annSnap.data().reactionsCount : 1;
-        await updateDoc(annRef, {
+        const currentCount = typeof annSnap.data()?.reactionsCount === 'number' ? annSnap.data()!.reactionsCount : 1;
+        tx.update(annRef, {
           reactionsCount: Math.max(0, currentCount - 1),
           updatedAt: serverTimestamp(),
         });
       }
-    } catch {}
-  }
+      return;
+    }
+    tx.delete(reactionRef);
+  });
 }
 
 export async function firestoreAddAttendance(record: AttendanceRecord): Promise<void> {
@@ -4085,22 +4251,36 @@ export async function firestoreCheckDuplicateAttendance(
   memberDbId?: string
 ): Promise<AttendanceRecord | null> {
   try {
-    const q = query(
-      collection(db, ATTENDANCE_COL),
-      where('churchId', '==', churchId),
-      where('serviceId', '==', serviceId)
-    );
-    const snap = await getDocs(q);
     const cleanMemberCode = (memberId || '').trim().toUpperCase();
-    for (const d of snap.docs) {
-      const rec = d.data() as AttendanceRecord;
-      if (!rec) continue;
-      const recCode = (rec.memberId || '').trim().toUpperCase();
-      if (
-        (cleanMemberCode && recCode === cleanMemberCode) ||
-        (memberDbId && rec.memberDbId === memberDbId)
-      ) {
-        return rec;
+    const cleanMemberDbId = (memberDbId || '').trim();
+
+    if (cleanMemberDbId) {
+      const byDbIdSnap = await getDocs(
+        query(
+          collection(db, ATTENDANCE_COL),
+          where('churchId', '==', churchId),
+          where('serviceId', '==', serviceId),
+          where('memberDbId', '==', cleanMemberDbId),
+          limit(1)
+        )
+      );
+      if (!byDbIdSnap.empty) {
+        return byDbIdSnap.docs[0].data() as AttendanceRecord;
+      }
+    }
+
+    if (cleanMemberCode) {
+      const byMemberIdSnap = await getDocs(
+        query(
+          collection(db, ATTENDANCE_COL),
+          where('churchId', '==', churchId),
+          where('serviceId', '==', serviceId),
+          where('memberId', '==', cleanMemberCode),
+          limit(1)
+        )
+      );
+      if (!byMemberIdSnap.empty) {
+        return byMemberIdSnap.docs[0].data() as AttendanceRecord;
       }
     }
   } catch (err) {
@@ -4110,10 +4290,15 @@ export async function firestoreCheckDuplicateAttendance(
 }
 
 export async function firestoreGetChurchAttendanceRecords(
-  churchId: string
+  churchId: string,
+  maxLimit: number = 500
 ): Promise<AttendanceRecord[]> {
   try {
-    const q = query(collection(db, ATTENDANCE_COL), where('churchId', '==', churchId));
+    const q = query(
+      collection(db, ATTENDANCE_COL),
+      where('churchId', '==', churchId),
+      limit(Math.max(1, maxLimit))
+    );
     const snap = await getDocs(q);
     const list: AttendanceRecord[] = [];
     snap.forEach((d) => {
@@ -4433,11 +4618,16 @@ export async function firestoreGetMember(
   return null;
 }
 
-export async function firestoreGetChurchMembersList(churchId: string): Promise<Member[]> {
+export async function firestoreGetChurchMembersList(
+  churchId: string,
+  maxLimit: number = 500
+): Promise<Member[]> {
   const cleanId = (churchId || '').trim();
   if (!cleanId) return [];
   try {
-    const snap = await getDocs(query(collection(db, MEMBERS_COL), where('churchId', '==', cleanId)));
+    const snap = await getDocs(
+      query(collection(db, MEMBERS_COL), where('churchId', '==', cleanId), limit(Math.max(1, maxLimit)))
+    );
     const list: Member[] = [];
     snap.forEach((d) => {
       const m = withDocId<Member>(d);
@@ -4450,6 +4640,170 @@ export async function firestoreGetChurchMembersList(churchId: string): Promise<M
     console.warn('firestoreGetChurchMembersList failed:', err);
     return [];
   }
+}
+
+export interface FirestorePageResult<T> {
+  items: T[];
+  lastDoc: DocumentSnapshot | null;
+  hasMore: boolean;
+}
+
+/**
+ * Cursor-paginated member loader with deterministic documentId() tie-breaker.
+ */
+export async function fetchChurchMembersPage(
+  churchId: string,
+  pageSize: number = 50,
+  cursor?: DocumentSnapshot | null
+): Promise<FirestorePageResult<Member>> {
+  const cleanId = (churchId || '').trim();
+  if (!cleanId) return { items: [], lastDoc: null, hasMore: false };
+  const safeSize = Math.max(1, Math.min(200, pageSize));
+  const constraints: any[] = [
+    where('churchId', '==', cleanId),
+    orderBy(documentId(), 'asc'),
+  ];
+  if (cursor) constraints.push(startAfter(cursor));
+  constraints.push(limit(safeSize + 1));
+
+  const snap = await getDocs(query(collection(db, MEMBERS_COL), ...constraints));
+  const docs = snap.docs.slice(0, safeSize);
+  const items: Member[] = [];
+  docs.forEach((d) => {
+    const m = withDocId<Member>(d);
+    if (m && !isLegacyDemoMember(m)) items.push(m);
+  });
+  return {
+    items,
+    lastDoc: docs.length > 0 ? docs[docs.length - 1] : null,
+    hasMore: snap.docs.length > safeSize,
+  };
+}
+
+/**
+ * Cursor-paginated attendance loader ordered newest-first with deterministic documentId() tie-breaker.
+ */
+export async function fetchChurchAttendancePage(
+  churchId: string,
+  pageSize: number = 50,
+  cursor?: DocumentSnapshot | null
+): Promise<FirestorePageResult<AttendanceRecord>> {
+  const cleanId = (churchId || '').trim();
+  if (!cleanId) return { items: [], lastDoc: null, hasMore: false };
+  const safeSize = Math.max(1, Math.min(200, pageSize));
+  const constraints: any[] = [
+    where('churchId', '==', cleanId),
+    orderBy('timestamp', 'desc'),
+    orderBy(documentId(), 'desc'),
+  ];
+  if (cursor) constraints.push(startAfter(cursor));
+  constraints.push(limit(safeSize + 1));
+
+  const snap = await getDocs(query(collection(db, ATTENDANCE_COL), ...constraints));
+  const docs = snap.docs.slice(0, safeSize);
+  const items: AttendanceRecord[] = [];
+  docs.forEach((d) => {
+    const att = withDocId<AttendanceRecord>(d);
+    if (att && !isLegacyDemoAttendance(att)) items.push(att);
+  });
+  return {
+    items,
+    lastDoc: docs.length > 0 ? docs[docs.length - 1] : null,
+    hasMore: snap.docs.length > safeSize,
+  };
+}
+
+/**
+ * Cursor-paginated announcements loader ordered newest-first with deterministic documentId() tie-breaker.
+ */
+export async function fetchAnnouncementsPage(
+  churchId: string,
+  pageSize: number = 30,
+  cursor?: DocumentSnapshot | null
+): Promise<FirestorePageResult<Announcement>> {
+  const cleanId = (churchId || '').trim();
+  if (!cleanId) return { items: [], lastDoc: null, hasMore: false };
+  const safeSize = Math.max(1, Math.min(100, pageSize));
+  const constraints: any[] = [
+    where('churchId', '==', cleanId),
+    orderBy('createdAt', 'desc'),
+    orderBy(documentId(), 'desc'),
+  ];
+  if (cursor) constraints.push(startAfter(cursor));
+  constraints.push(limit(safeSize + 1));
+
+  const snap = await getDocs(query(collection(db, ANNOUNCEMENTS_COL), ...constraints));
+  const docs = snap.docs.slice(0, safeSize);
+  const items: Announcement[] = [];
+  docs.forEach((d) => {
+    const raw = d.data() as Record<string, any>;
+    if (!raw || raw.isDeleted === true || raw.deleted === true) return;
+    const normalized = normalizeAnnouncementFromFirestore(d.id, raw);
+    if (!isLegacyDemoAnnouncement(normalized)) items.push(normalized);
+  });
+  return {
+    items,
+    lastDoc: docs.length > 0 ? docs[docs.length - 1] : null,
+    hasMore: snap.docs.length > safeSize,
+  };
+}
+
+/**
+ * Cursor-paginated announcement comments loader ordered newest-first with deterministic documentId() tie-breaker.
+ */
+export async function fetchCommentsPage(
+  churchIdFilter?: string,
+  pageSize: number = 50,
+  cursor?: DocumentSnapshot | null
+): Promise<FirestorePageResult<AnnouncementComment>> {
+  const cleanFilter = (churchIdFilter || '').trim();
+  const safeSize = Math.max(1, Math.min(200, pageSize));
+  const constraints: any[] = [];
+  if (cleanFilter && cleanFilter !== 'ALL') {
+    constraints.push(where('churchId', '==', cleanFilter));
+  }
+  constraints.push(orderBy('createdAt', 'desc'), orderBy(documentId(), 'desc'));
+  if (cursor) constraints.push(startAfter(cursor));
+  constraints.push(limit(safeSize + 1));
+
+  const snap = await getDocs(query(collection(db, ANNOUNCEMENT_COMMENTS_COL), ...constraints));
+  const docs = snap.docs.slice(0, safeSize);
+  const items: AnnouncementComment[] = [];
+  docs.forEach((d) => {
+    const raw = d.data() as Record<string, any>;
+    if (!raw) return;
+    const commentId = (typeof raw.id === 'string' && raw.id ? raw.id : d.id) || '';
+    if (raw.isDemo || commentId.startsWith('comm_demo') || commentId.startsWith('demo_')) return;
+    const targetId = String(raw.targetId || raw.announcementId || '').trim();
+    const content = String(raw.content || raw.text || '').trim();
+    if (!targetId || !content) return;
+    const userName = String(raw.userName || raw.author || 'Manm').trim();
+    const userId = String(raw.userId || raw.memberId || raw.authorMemberId || '').trim();
+    const createdIso = resolveTimestampIso(raw.createdAt);
+    items.push({
+      id: commentId,
+      targetId,
+      announcementId: targetId,
+      churchId: raw.churchId || cleanFilter || '',
+      userId,
+      userName,
+      userPhotoUrl: raw.userPhotoUrl || null,
+      content,
+      author: userName,
+      authorMemberId: userId,
+      memberId: userId,
+      text: content,
+      time: raw.time || createdIso,
+      avatarInitials: raw.avatarInitials || userName.slice(0, 2).toUpperCase() || 'M',
+      isDemo: false,
+      createdAt: raw.createdAt || createdIso,
+    });
+  });
+  return {
+    items,
+    lastDoc: docs.length > 0 ? docs[docs.length - 1] : null,
+    hasMore: snap.docs.length > safeSize,
+  };
 }
 
 /**
@@ -4650,7 +5004,7 @@ export async function firestoreReconcileChurchDataset(params: {
   // 1. Members
   const remoteMembersMap = new Map<string, Member>();
   try {
-    const mSnap = await getDocs(query(collection(db, MEMBERS_COL), where('churchId', '==', churchId)));
+    const mSnap = await getDocs(query(collection(db, MEMBERS_COL), where('churchId', '==', churchId), limit(1000)));
     mSnap.forEach((d) => {
       const m = d.data() as Member;
       if (m && m.id && !isLegacyDemoMember(m)) {
@@ -4672,7 +5026,7 @@ export async function firestoreReconcileChurchDataset(params: {
   // 2. Services (uploaded before attendances so Firestore rules validate serviceId parent existence)
   const knownServiceIds = new Set<string>();
   try {
-    const sSnap = await getDocs(query(collection(db, SERVICES_COL), where('churchId', '==', churchId)));
+    const sSnap = await getDocs(query(collection(db, SERVICES_COL), where('churchId', '==', churchId), limit(500)));
     const remoteServicesMap = new Map<string, ServiceSession>();
     sSnap.forEach((d) => {
       const s = d.data() as ServiceSession;
@@ -4696,7 +5050,7 @@ export async function firestoreReconcileChurchDataset(params: {
 
   // 3. Announcements
   try {
-    const aSnap = await getDocs(query(collection(db, ANNOUNCEMENTS_COL), where('churchId', '==', churchId)));
+    const aSnap = await getDocs(query(collection(db, ANNOUNCEMENTS_COL), where('churchId', '==', churchId), limit(500)));
     const remoteAnnMap = new Map<string, Announcement>();
     aSnap.forEach((d) => {
       const a = d.data() as Announcement;
@@ -4718,7 +5072,7 @@ export async function firestoreReconcileChurchDataset(params: {
 
   // 4. Attendances (append missing local attendances whose serviceId exists in Firestore)
   try {
-    const attSnap = await getDocs(query(collection(db, ATTENDANCE_COL), where('churchId', '==', churchId)));
+    const attSnap = await getDocs(query(collection(db, ATTENDANCE_COL), where('churchId', '==', churchId), limit(1000)));
     const remoteAttMap = new Map<string, AttendanceRecord>();
     attSnap.forEach((d) => {
       const att = d.data() as AttendanceRecord;

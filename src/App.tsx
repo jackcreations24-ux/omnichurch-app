@@ -138,7 +138,11 @@ import {
 import { DeveloperAuthModal } from "./components/developer/DeveloperAuthModal";
 import { DeveloperEnginePage } from "./components/developer/DeveloperEnginePage";
 import { MemberPublicVerificationPage } from "./components/public/MemberPublicVerificationPage";
-import { getDeveloperSettings, subscribeToDeveloperSettings } from "./utils/developerStorage";
+import {
+  getDeveloperSettings,
+  subscribeToDeveloperSettings,
+  isLegacyUpdateBroadcast,
+} from "./utils/developerStorage";
 import { admobEngine } from "./services/admobService";
 import { SponsorMarqueeFooter } from "./components/common/SponsorMarqueeFooter";
 import { OmniChurchLogo } from "./components/common/OmniChurchLogo";
@@ -153,6 +157,7 @@ import {
   subscribeToAppUpdates,
   recordUpdatePromptedThisSession,
   dismissCurrentUpdate,
+  isUpdateBannerDismissed,
   verifyAndRestoreSessionIntegrity,
   preserveSessionBeforeUpdate,
   notifyAppUpdateChanged,
@@ -462,9 +467,21 @@ export function App() {
     return shouldPromptUpdateModal();
   });
   const [versionInfo, setVersionInfo] = reactExports.useState(() => getAppVersionInfo());
+  const [isUpdateBannerHidden, setIsUpdateBannerHidden] = reactExports.useState(() =>
+    isUpdateBannerDismissed()
+  );
+  const [devBannerState, setDevBannerState] = reactExports.useState(() => {
+    const initial = getDeveloperSettings();
+    return {
+      maintenanceMode: Boolean(initial.maintenanceMode),
+      maintenanceMessage: initial.maintenanceMessage || "",
+      broadcasts: Array.isArray(initial.broadcasts) ? initial.broadcasts : [],
+    };
+  });
   reactExports.useEffect(() => {
     const unsub = subscribeToAppUpdates((newInfo) => {
       setVersionInfo(newInfo);
+      setIsUpdateBannerHidden(isUpdateBannerDismissed());
       if (shouldPromptUpdateModal()) {
         setIsUpdateModalOpen(true);
       }
@@ -472,10 +489,10 @@ export function App() {
     return unsub;
   }, []);
   reactExports.useEffect(() => {
-    if (isUpdateModalOpen) {
-      recordUpdatePromptedThisSession();
+    if (isUpdateModalOpen && !versionInfo.isMandatory) {
+      recordUpdatePromptedThisSession(versionInfo.latestVersion);
     }
-  }, [isUpdateModalOpen]);
+  }, [isUpdateModalOpen, versionInfo.isMandatory, versionInfo.latestVersion]);
   const handleOpenDeveloperAuth = reactExports.useCallback(() => {
     setIsDevAuthModalOpen(true);
   }, []);
@@ -816,6 +833,13 @@ export function App() {
     admobEngine.initialize().catch(() => {
     });
     const unsubDevSettings = subscribeToDeveloperSettings((newSettings) => {
+      setDevBannerState({
+        maintenanceMode: Boolean(newSettings == null ? void 0 : newSettings.maintenanceMode),
+        maintenanceMessage: (newSettings == null ? void 0 : newSettings.maintenanceMessage) || "",
+        broadcasts: Array.isArray(newSettings == null ? void 0 : newSettings.broadcasts)
+          ? newSettings.broadcasts
+          : [],
+      });
       notifyAppUpdateChanged();
       if (newSettings == null ? void 0 : newSettings.adMob) {
         admobEngine.initialize(newSettings.adMob).catch(() => {
@@ -2269,20 +2293,22 @@ export function App() {
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(AdMobBannerAd, { churchId: currentChurch == null ? void 0 : currentChurch.id, placement: "navbar_bottom" }),
     (() => {
-      const devSettings = getDeveloperSettings();
-      const activeBroadcasts = (devSettings.broadcasts || []).filter(
-        (b2) => b2.active && (b2.targetChurchId === "ALL" || b2.targetChurchId === (currentChurch == null ? void 0 : currentChurch.id))
+      const activeBroadcasts = devBannerState.broadcasts.filter(
+        (b2) =>
+          b2.active &&
+          !isLegacyUpdateBroadcast(b2) &&
+          (b2.targetChurchId === "ALL" || b2.targetChurchId === (currentChurch == null ? void 0 : currentChurch.id))
       );
       return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-        devSettings.maintenanceMode && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-rose-950/90 border-b border-rose-800/80 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2 shadow-sm", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
+        devBannerState.maintenanceMode && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-rose-950/90 border-b border-rose-800/80 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2 shadow-sm", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx(Wrench, { className: "w-4 h-4 text-rose-400 shrink-0" }),
           /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-bold", children: "Mòd Antretyen Global:" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "opacity-90", children: devSettings.maintenanceMessage || "Sistèm nan ap pase nan yon ti faz antretyen." })
+          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "opacity-90", children: devBannerState.maintenanceMessage || "Sistèm nan ap pase nan yon ti faz antretyen." })
         ] }) }),
         activeBroadcasts.length > 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-slate-950 border-b border-slate-800 p-2 space-y-1.5", children: activeBroadcasts.map((b2) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "div",
           {
-            className: `max-w-7xl mx-auto px-3.5 py-2 rounded-xl border flex items-center justify-between gap-3 text-xs ${b2.type === "maintenance" ? "bg-rose-950/70 border-rose-600/50 text-rose-100" : b2.type === "warning" ? "bg-amber-950/70 border-amber-600/50 text-amber-100" : b2.type === "update" ? "bg-emerald-950/70 border-emerald-600/50 text-emerald-100" : "bg-blue-950/70 border-blue-600/50 text-blue-100"}`,
+            className: `max-w-7xl mx-auto px-3.5 py-2 rounded-xl border flex items-center justify-between gap-3 text-xs ${b2.type === "maintenance" ? "bg-rose-950/70 border-rose-600/50 text-rose-100" : b2.type === "warning" ? "bg-amber-950/70 border-amber-600/50 text-amber-100" : "bg-blue-950/70 border-blue-600/50 text-blue-100"}`,
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 min-w-0", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx(Radio, { className: "w-4 h-4 shrink-0 text-amber-400 animate-pulse" }),
@@ -2299,11 +2325,13 @@ export function App() {
         )) })
       ] });
     })(),
-    versionInfo.hasUpdate && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-amber-500/20 border-b border-amber-400/30 px-4 py-2 text-xs text-amber-200", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5", children: [
+    versionInfo.hasUpdate && (!isUpdateBannerHidden || versionInfo.isMandatory) && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `${versionInfo.isMandatory ? "bg-gradient-to-r from-rose-600/25 via-amber-500/15 to-rose-600/25 border-b border-rose-500/40 text-rose-100" : "bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-amber-500/20 border-b border-amber-400/30 text-amber-200"} px-4 py-2 text-xs`, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-bold text-white", children: language === "es" ? `¡Nueva actualización disponible (v${versionInfo.latestVersion})!` : language === "en" ? `New update available (v${versionInfo.latestVersion})!` : language === "fr" ? `Nouvelle mise à jour disponible (v${versionInfo.latestVersion}) !` : `Nouvo mizajou disponib (v${versionInfo.latestVersion})!` }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "hidden sm:inline text-amber-300/80 truncate", children: versionInfo.downloadUrl })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `w-2 h-2 rounded-full ${versionInfo.isMandatory ? "bg-rose-400" : "bg-amber-400"} animate-ping shrink-0` }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-bold text-white", children: versionInfo.isMandatory
+          ? (language === "es" ? `Actualización obligatoria pendiente (v${versionInfo.latestVersion})` : language === "en" ? `Mandatory update required (v${versionInfo.latestVersion})` : language === "fr" ? `Mise à jour obligatoire requise (v${versionInfo.latestVersion})` : `Mizajou obligatwa disponib (v${versionInfo.latestVersion})`)
+          : (language === "es" ? `¡Nueva actualización disponible (v${versionInfo.latestVersion})!` : language === "en" ? `New update available (v${versionInfo.latestVersion})!` : language === "fr" ? `Nouvelle mise à jour disponible (v${versionInfo.latestVersion}) !` : `Nouvo mizajou disponib (v${versionInfo.latestVersion})!`) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `hidden sm:inline ${versionInfo.isMandatory ? "text-rose-200/80" : "text-amber-300/80"} truncate`, children: versionInfo.downloadUrl })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 shrink-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -2312,20 +2340,21 @@ export function App() {
             type: "button",
             id: "btn-open-update-modal-banner",
             onClick: () => setIsUpdateModalOpen(true),
-            className: "px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-all shadow-sm cursor-pointer flex items-center gap-1.5",
+            className: `px-3 py-1 rounded-lg ${versionInfo.isMandatory ? "bg-rose-500 hover:bg-rose-400 text-white" : "bg-amber-400 hover:bg-amber-300 text-slate-950"} font-black text-xs transition-all shadow-sm cursor-pointer flex items-center gap-1.5`,
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsx(Download, { className: "w-3.5 h-3.5" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: language === "es" ? "Actualizar" : language === "en" ? "Update Now" : language === "fr" ? "Mettre à jour" : "Mete Ajou" })
             ]
           }
         ),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
+        !versionInfo.isMandatory && /* @__PURE__ */ jsxRuntimeExports.jsx(
           "button",
           {
             type: "button",
             id: "btn-dismiss-update-banner",
             onClick: () => {
-              dismissCurrentUpdate();
+              dismissCurrentUpdate(versionInfo.latestVersion);
+              setIsUpdateBannerHidden(true);
               setIsUpdateModalOpen(false);
             },
             title: language === "es" ? "Ignorar" : language === "en" ? "Dismiss" : language === "fr" ? "Ignorer" : "Inyore",

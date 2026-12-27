@@ -7,15 +7,13 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  Check,
 } from 'lucide-react';
 import { Language } from '../../types';
 import {
   getAppVersionInfo,
   dismissCurrentUpdate,
   executeAppUpdateDownload,
-  preserveSessionBeforeUpdate,
-  markAppAsUpdated,
+  sanitizeHttpsDownloadUrl,
 } from '../../services/appUpdateService';
 import { useToast } from '../../context/ToastContext';
 
@@ -23,7 +21,6 @@ interface AppUpdateModalProps {
   isOpen: boolean;
   onClose: () => void;
   language?: Language;
-  onManualCheck?: () => void;
 }
 
 export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
@@ -38,15 +35,35 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
   const isEn = langKey === 'en';
   const isFr = langKey === 'fr';
 
+  const safeDownloadUrl = sanitizeHttpsDownloadUrl(versionInfo.downloadUrl);
+
   const highlights =
     versionInfo.highlights[langKey] || versionInfo.highlights.ht;
   const notice =
     versionInfo.importantNotice[langKey] || versionInfo.importantNotice.ht;
 
-  const handleDismiss = () => {
-    dismissCurrentUpdate();
+  const handleDismiss = React.useCallback(() => {
+    dismissCurrentUpdate(versionInfo.latestVersion);
+    if (versionInfo.isMandatory) {
+      toast.warning(
+        isEs
+          ? 'Actualización Obligatoria Pendiente'
+          : isEn
+          ? 'Mandatory Update Pending'
+          : isFr
+          ? 'Mise à Jour Obligatoire en Attente'
+          : 'Mizajou Obligatwa Poko Fèt',
+        isEs
+          ? `La versión v${versionInfo.latestVersion} sigue siendo requerida. El aviso permanecerá visible en la parte superior.`
+          : isEn
+          ? `Version v${versionInfo.latestVersion} is still required. The warning banner will stay visible at the top.`
+          : isFr
+          ? `La version v${versionInfo.latestVersion} reste requise. L’avertissement restera affiché en haut.`
+          : `Vèsyon v${versionInfo.latestVersion} toujou obligatwa. Banyè avètisman an ap rete vizib anlè jiskaske w mete l ajou.`
+      );
+    }
     onClose();
-  };
+  }, [isEn, isEs, isFr, onClose, toast, versionInfo.isMandatory, versionInfo.latestVersion]);
 
   // Keyboard shortcut (Escape to close)
   React.useEffect(() => {
@@ -58,34 +75,13 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen]);
+  }, [isOpen, handleDismiss]);
 
-  const handleMarkAsUpdated = () => {
-    markAppAsUpdated(versionInfo.latestVersion);
-    toast.success(
-      isEs
-        ? '¡Aplicación Actualizada!'
-        : isEn
-        ? 'App Updated!'
-        : isFr
-        ? 'Application Mise à Jour !'
-        : 'Aplikasyon an Ajou!',
-      isEs
-        ? `Se ha registrado la versión v${versionInfo.latestVersion} con éxito.`
-        : isEn
-        ? `Successfully registered v${versionInfo.latestVersion}.`
-        : isFr
-        ? `Version v${versionInfo.latestVersion} enregistrée avec succès.`
-        : `Vèsyon v${versionInfo.latestVersion} anrejistre avèk siksè sou aparèy ou an.`
-    );
-    onClose();
-  };
-
-  const handleDownload = () => {
-    // 1. Preserve user session data redundantly
-    preserveSessionBeforeUpdate();
-
-    // 2. Notify the user that their session is preserved
+  const handleDownload = (e?: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
+    if (e) {
+      e.preventDefault();
+    }
+    const targetUrl = executeAppUpdateDownload(safeDownloadUrl);
     toast.success(
       isEs
         ? 'Sesión Preservada'
@@ -95,16 +91,13 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
         ? 'Session Préservée'
         : 'Sesyon w Konsève',
       isEs
-        ? 'Abriendo https://omnichurch.download para descargar la nueva versión.'
+        ? `Abriendo ${targetUrl} para descargar la nueva versión.`
         : isEn
-        ? 'Opening https://omnichurch.download to download the latest version.'
+        ? `Opening ${targetUrl} to download the latest version.`
         : isFr
-        ? 'Ouverture de https://omnichurch.download pour télécharger la nouvelle version.'
-        : 'N ap ouvri https://omnichurch.download pou telechaje nouvo vèsyon an.'
+        ? `Ouverture de ${targetUrl} pour télécharger la nouvelle version.`
+        : `N ap ouvri ${targetUrl} pou telechaje nouvo vèsyon an.`
     );
-
-    // 3. Open the download website
-    executeAppUpdateDownload();
   };
 
   if (!isOpen) return null;
@@ -253,8 +246,21 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               </div>
             </div>
 
-            {/* Smart Cooldown Note (WhatsApp standard: won't disturb repeatedly) */}
-            {!versionInfo.isMandatory && (
+            {/* Mandatory Warning or Smart Cooldown Note */}
+            {versionInfo.isMandatory ? (
+              <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 flex items-start gap-2.5 text-[11px] text-rose-200">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>
+                  {isEs
+                    ? 'Aviso importante: Puede cerrar esta ventana ahora, pero esta actualización sigue siendo obligatoria y la alerta permanecerá visible en la parte superior.'
+                    : isEn
+                    ? 'Important warning: You can close this window now, but this update remains mandatory and the warning banner will stay visible at the top.'
+                    : isFr
+                    ? 'Avertissement important : Vous pouvez fermer cette fenêtre maintenant, mais cette mise à jour reste obligatoire et l’alerte restera visible en haut.'
+                    : 'Avètisman enpòtan: Ou ka fèmen fenèt sa a kounye a, men mizajou sa a rete obligatwa epi banyè avètisman an ap rete vizib anlè.'}
+                </span>
+              </div>
+            ) : (
               <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center gap-2.5 text-[11px] text-slate-400">
                 <Clock className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
@@ -287,7 +293,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 </span>
               </div>
               <a
-                href={versionInfo.downloadUrl}
+                href={safeDownloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={handleDownload}
@@ -296,7 +302,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 <div className="flex items-center gap-2.5 truncate">
                   <ExternalLink className="w-4 h-4 shrink-0 text-amber-400 group-hover:translate-x-0.5 transition-transform" />
                   <span className="font-mono text-xs font-bold truncate">
-                    {versionInfo.downloadUrl}
+                    {safeDownloadUrl}
                   </span>
                 </div>
                 <span className="text-[11px] font-medium text-slate-400 shrink-0 ml-2 group-hover:text-amber-300">
@@ -353,34 +359,26 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
 
           {/* Action Footer */}
           <div className="p-4 sm:p-6 pt-3 sm:pt-4 border-t border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 bg-slate-900/40">
-            {/* Secondary Action: Mark as Updated (if user already downloaded) */}
-            {!versionInfo.isMandatory ? (
-              <button
-                type="button"
-                id="btn-mark-as-updated"
-                onClick={handleMarkAsUpdated}
-                className="text-[11px] text-slate-400 hover:text-amber-300 transition-colors flex items-center gap-1.5 cursor-pointer py-1 self-center sm:self-auto"
-              >
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                <span>
-                  {isEs
-                    ? 'Ya actualicé esta app'
-                    : isEn
-                    ? 'Already updated'
-                    : isFr
-                    ? 'Déjà mis à jour'
-                    : 'Mwen fin mete l ajou'}
-                </span>
-              </button>
-            ) : (
+            {/* Footer status indicator (strict build version — no fake manual override) */}
+            {versionInfo.isMandatory ? (
               <span className="text-[11px] text-rose-400 font-bold self-center sm:self-auto">
                 {isEs
-                  ? 'Requerido para continuar'
+                  ? 'Actualización obligatoria recomendada'
                   : isEn
-                  ? 'Required to proceed'
+                  ? 'Mandatory update recommended'
                   : isFr
-                  ? 'Requis pour continuer'
-                  : 'Obligatwa pou w ka kontinye'}
+                  ? 'Mise à jour obligatoire recommandée'
+                  : 'Mizajou obligatwa rekòmande'}
+              </span>
+            ) : (
+              <span className="text-[11px] text-slate-400 self-center sm:self-auto">
+                {isEs
+                  ? `Versión detectada: v${versionInfo.currentVersion}`
+                  : isEn
+                  ? `Detected build: v${versionInfo.currentVersion}`
+                  : isFr
+                  ? `Version installée : v${versionInfo.currentVersion}`
+                  : `Vèsyon bati aktyèl: v${versionInfo.currentVersion}`}
               </span>
             )}
 

@@ -36,6 +36,29 @@ export function normalizeSafeHttpUrl(rawUrl: string | undefined | null): string 
   return isSafeExternalUrl(candidate) ? candidate : null;
 }
 
+export const OFFICIAL_UPDATE_DOWNLOAD_URL = 'https://omnichurch.download';
+
+/**
+ * Strictly validates an update download URL, allowing HTTPS URLs only.
+ * Falls back to OFFICIAL_UPDATE_DOWNLOAD_URL when empty, invalid, or non-HTTPS.
+ */
+export function sanitizeHttpsDownloadUrl(rawUrl: string | undefined | null): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return OFFICIAL_UPDATE_DOWNLOAD_URL;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return OFFICIAL_UPDATE_DOWNLOAD_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return OFFICIAL_UPDATE_DOWNLOAD_URL;
+    }
+    return parsed.toString().replace(/\/$/, '') === OFFICIAL_UPDATE_DOWNLOAD_URL
+      ? OFFICIAL_UPDATE_DOWNLOAD_URL
+      : parsed.toString();
+  } catch {
+    return OFFICIAL_UPDATE_DOWNLOAD_URL;
+  }
+}
+
 export function openExternalUrlSafely(rawUrl: string | undefined | null): boolean {
   if (typeof document === 'undefined') return false;
   const safeUrl = normalizeSafeHttpUrl(rawUrl);

@@ -95,8 +95,8 @@ import {
   firestoreDeleteAnnouncementComment,
   firestoreSetAnnouncementReaction,
   firestoreRemoveAnnouncementReaction,
-  firestoreGetChurchMembersList,
 } from '../../services/firestoreService';
+import { auth } from '../../lib/firebase';
 import {
   syncNotificationReadStatesFromCloud,
 } from '../../services/notificationCenterService';
@@ -242,27 +242,10 @@ export const MemberHome: React.FC<MemberHomeProps> = ({
     const cached = cachedChurchRosterMap.get(church.id);
     if (cached && cached.length > 0) {
       setCloudRoster(cached);
-      return;
     }
-    if ((membersProp?.length || 0) > 1) return;
-    const hasNamedServiceRoles = services.some((s) =>
-      Boolean(s.leader || s.preacher || s.reader || s.musicians || s.ushers || s.preacherOrLeader)
-    );
-    if (!hasNamedServiceRoles) return;
-
-    let cancelled = false;
-    firestoreGetChurchMembersList(church.id)
-      .then((fetched) => {
-        if (cancelled || !Array.isArray(fetched) || fetched.length === 0) return;
-        cachedChurchRosterMap.set(church.id, fetched);
-        setCloudRoster(fetched);
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [church?.id, membersProp?.length, services]);
+    // Avoid reading the entire private church members collection from regular member home view;
+    // service leader/preacher display names are already embedded on each service document.
+  }, [church?.id]);
 
   // Sync state with storage events
   useEffect(() => {
@@ -298,7 +281,7 @@ export const MemberHome: React.FC<MemberHomeProps> = ({
   }, [services, church.id]);
 
   const currentMemberIdentifier =
-    member?.id || member?.memberId || member?.phone || member?.fullName || 'guest_member';
+    auth.currentUser?.uid || member?.userId || member?.id || member?.memberId || member?.phone || member?.fullName || 'guest_member';
 
   const lastCommentTsStorageKey = `omnichurch_last_comment_ts_${currentMemberIdentifier}`;
   const lastCommentTimestampRef = useRef<number>(0);
@@ -668,45 +651,42 @@ export const MemberHome: React.FC<MemberHomeProps> = ({
     );
   };
 
-  // Toggle Default Reaction on Single Tap/Click
+  // Toggle Default Reaction on Single Tap/Click (Firestore write runs outside state updater to prevent double-fires)
   const handleToggleDefault = (targetFeedId: string) => {
-    setInteractions((prev) => {
-      const current = prev[targetFeedId] || { likes: 0, userLiked: false, comments: [] };
-      const nextUserLiked = !current.userLiked;
-      const nextLikes = nextUserLiked ? current.likes + 1 : Math.max(0, current.likes - 1);
-      const nextReaction = nextUserLiked ? (current.reaction || 'pray') : undefined;
+    const current = interactions[targetFeedId] || { likes: 0, userLiked: false, comments: [] };
+    const nextUserLiked = !current.userLiked;
+    const nextLikes = nextUserLiked ? current.likes + 1 : Math.max(0, current.likes - 1);
+    const nextReaction = nextUserLiked ? (current.reaction || 'pray') : undefined;
 
-      const updated = {
-        ...current,
-        likes: nextLikes,
-        userLiked: nextUserLiked,
-        reaction: nextReaction,
-      };
+    const updated = {
+      ...current,
+      likes: nextLikes,
+      userLiked: nextUserLiked,
+      reaction: nextReaction,
+    };
 
-      saveAnnouncementInteraction(targetFeedId, updated);
+    saveAnnouncementInteraction(targetFeedId, updated);
+    setInteractions((prev) => ({
+      ...prev,
+      [targetFeedId]: updated,
+    }));
 
-      // Cloud Firestore synchronization
-      if (nextUserLiked) {
-        firestoreSetAnnouncementReaction(
-          targetFeedId,
-          currentMemberIdentifier,
-          church.id,
-          nextReaction || 'pray',
-          member?.fullName || 'Manm Legliz'
-        ).catch((err) => {
-          console.warn('Firestore reaction sync warning:', err);
-        });
-      } else {
-        firestoreRemoveAnnouncementReaction(targetFeedId, currentMemberIdentifier).catch((err) => {
-          console.warn('Firestore reaction removal warning:', err);
-        });
-      }
-
-      return {
-        ...prev,
-        [targetFeedId]: updated,
-      };
-    });
+    // Cloud Firestore synchronization
+    if (nextUserLiked) {
+      firestoreSetAnnouncementReaction(
+        targetFeedId,
+        currentMemberIdentifier,
+        church.id,
+        nextReaction || 'pray',
+        member?.fullName || 'Manm Legliz'
+      ).catch((err) => {
+        console.warn('Firestore reaction sync warning:', err);
+      });
+    } else {
+      firestoreRemoveAnnouncementReaction(targetFeedId, currentMemberIdentifier).catch((err) => {
+        console.warn('Firestore reaction removal warning:', err);
+      });
+    }
   };
 
   // Add Comment/Reply (Enforces Real-Time Cloud Moderation Policy from Developer Engine)

@@ -35,6 +35,7 @@ import {
 } from './cryptoSecurity';
 import { DEFAULT_LEGAL_CONFIG, sanitizeLegalConfig } from './legalRoutes';
 import { DEFAULT_LANGUAGE_CONFIG, sanitizeLanguageConfig } from './languageDetection';
+import { sanitizeHttpsDownloadUrl } from './safeExternalLink';
 
 export { isSuperDeveloperEmail, SUPER_DEVELOPER_EMAIL_HASH };
 export const SUPER_DEVELOPER_LABEL = 'Kont Administrasyon Jeneral Otorize';
@@ -915,21 +916,33 @@ export function resolveLocalizedDonationCopy(
   };
 }
 
+const VALID_UPDATE_CHANNELS = new Set(['stable', 'beta', 'rc']);
+const VALID_TARGET_PLATFORMS = new Set(['all', 'android', 'desktop', 'web']);
+
 /**
- * Sanitize Developer App Update Config to ensure a unified baseline (APP_BASE_VERSION)
- * and clean out any legacy uninitialized demo versions (e.g. 2.5.0, 2.4.0, 2.0.0).
+ * Single source of truth to sanitize Developer App Update Config:
+ * - Cleans legacy uninitialized demo versions (2.5.0, 2.4.0, 2.0.0)
+ * - Locks currentVersion strictly to APP_BASE_VERSION (package.json)
+ * - Enforces HTTPS-only downloadUrl with fallback to official site
+ * - Normalizes channel, targetPlatform, booleans, and 4-language text maps
  */
 export function sanitizeAppUpdateConfig(rawUpdate?: any): DeveloperAppUpdateConfig {
   if (!rawUpdate || typeof rawUpdate !== 'object') {
-    return { ...DEFAULT_DEVELOPER_APP_UPDATE_CONFIG };
+    return {
+      ...DEFAULT_DEVELOPER_APP_UPDATE_CONFIG,
+      currentVersion: APP_BASE_VERSION,
+    };
   }
 
-  // Detect legacy demo/uninitialized versions (e.g. 2.5.0, 2.4.0, 2.0.0)
+  const rawLatest = typeof rawUpdate.latestVersion === 'string' ? rawUpdate.latestVersion.trim() : '';
+  const rawMinReq =
+    typeof rawUpdate.minRequiredVersion === 'string' ? rawUpdate.minRequiredVersion.trim() : '';
+
   const isLegacyVersion =
-    rawUpdate.latestVersion === '2.5.0' ||
-    rawUpdate.latestVersion === '2.4.0' ||
+    rawLatest === '2.5.0' ||
+    rawLatest === '2.4.0' ||
     rawUpdate.currentVersion === '2.4.0' ||
-    rawUpdate.minRequiredVersion === '2.0.0';
+    rawMinReq === '2.0.0';
 
   if (isLegacyVersion) {
     return {
@@ -937,16 +950,54 @@ export function sanitizeAppUpdateConfig(rawUpdate?: any): DeveloperAppUpdateConf
       latestVersion: APP_BASE_VERSION,
       currentVersion: APP_BASE_VERSION,
       minRequiredVersion: APP_BASE_VERSION,
+      downloadUrl: sanitizeHttpsDownloadUrl(rawUpdate.downloadUrl),
       isMandatory: false,
     };
   }
 
+  const channel = VALID_UPDATE_CHANNELS.has(rawUpdate.channel) ? rawUpdate.channel : 'stable';
+  const targetPlatform = VALID_TARGET_PLATFORMS.has(rawUpdate.targetPlatform)
+    ? rawUpdate.targetPlatform
+    : 'all';
+
+  const defaultHighlights = DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.highlights;
+  const rawHighlights = rawUpdate.highlights && typeof rawUpdate.highlights === 'object' ? rawUpdate.highlights : {};
+  const highlights: Record<Language, string[]> = {
+    ht: Array.isArray(rawHighlights.ht) ? rawHighlights.ht.map((s: any) => String(s)).filter(Boolean) : [...defaultHighlights.ht],
+    fr: Array.isArray(rawHighlights.fr) ? rawHighlights.fr.map((s: any) => String(s)).filter(Boolean) : [...defaultHighlights.fr],
+    en: Array.isArray(rawHighlights.en) ? rawHighlights.en.map((s: any) => String(s)).filter(Boolean) : [...defaultHighlights.en],
+    es: Array.isArray(rawHighlights.es) ? rawHighlights.es.map((s: any) => String(s)).filter(Boolean) : [...defaultHighlights.es],
+  };
+
+  const defaultNotice = DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.importantNotice;
+  const rawNotice =
+    rawUpdate.importantNotice && typeof rawUpdate.importantNotice === 'object'
+      ? rawUpdate.importantNotice
+      : {};
+  const importantNotice: Record<Language, string> = {
+    ht: typeof rawNotice.ht === 'string' && rawNotice.ht.trim() ? rawNotice.ht : defaultNotice.ht,
+    fr: typeof rawNotice.fr === 'string' && rawNotice.fr.trim() ? rawNotice.fr : defaultNotice.fr,
+    en: typeof rawNotice.en === 'string' && rawNotice.en.trim() ? rawNotice.en : defaultNotice.en,
+    es: typeof rawNotice.es === 'string' && rawNotice.es.trim() ? rawNotice.es : defaultNotice.es,
+  };
+
   return {
     ...DEFAULT_DEVELOPER_APP_UPDATE_CONFIG,
     ...rawUpdate,
-    latestVersion: rawUpdate.latestVersion || APP_BASE_VERSION,
-    currentVersion: rawUpdate.currentVersion || APP_BASE_VERSION,
-    minRequiredVersion: rawUpdate.minRequiredVersion || APP_BASE_VERSION,
+    enabled: rawUpdate.enabled !== false,
+    isMandatory: Boolean(rawUpdate.isMandatory),
+    latestVersion: rawLatest || APP_BASE_VERSION,
+    currentVersion: APP_BASE_VERSION,
+    minRequiredVersion: rawMinReq || APP_BASE_VERSION,
+    downloadUrl: sanitizeHttpsDownloadUrl(rawUpdate.downloadUrl),
+    channel,
+    targetPlatform,
+    releaseDate:
+      typeof rawUpdate.releaseDate === 'string' && rawUpdate.releaseDate.trim()
+        ? rawUpdate.releaseDate.trim()
+        : DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.releaseDate,
+    highlights,
+    importantNotice,
   };
 }
 
@@ -975,22 +1026,8 @@ export function getDeveloperSettings(): DeveloperSettings {
     const rawLicenses = Array.isArray(parsed.licenses) ? parsed.licenses : [];
     const cleanLicenses = rawLicenses.filter((l) => !LEGACY_DEMO_LICENSE_KEYS.has(l.key));
 
-    // Sanitize appUpdate config to ensure no stuck 2.5.0 / 2.4.0 legacy version exists
+    // Single centralized sanitization for appUpdate config
     const cleanAppUpdate = sanitizeAppUpdateConfig(parsed.appUpdate);
-
-    // If legacy version 2.5.0 was detected and cleansed, save it back immediately
-    if (parsed.appUpdate?.latestVersion === '2.5.0' || parsed.appUpdate?.currentVersion === '2.4.0') {
-      try {
-        const cleanedSettings: DeveloperSettings = {
-          ...DEFAULT_DEVELOPER_SETTINGS,
-          ...parsed,
-          appUpdate: cleanAppUpdate,
-        };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanedSettings));
-      } catch (e) {
-        // ignore
-      }
-    }
 
     const resolvedShowSponsors =
       typeof parsed.showSponsorsInFooter === 'boolean'
@@ -1086,30 +1123,6 @@ function sanitizeRemoteDeveloperSettings(data: any): DeveloperSettings {
   };
 }
 
-/**
- * Permanently resets app update configuration to baseline APP_BASE_VERSION
- * across local storage and Cloud Firestore.
- */
-export async function resetDeveloperAppUpdateToBaseline(): Promise<DeveloperSettings> {
-  const current = getDeveloperSettings();
-  const resetConfig: DeveloperAppUpdateConfig = {
-    ...DEFAULT_DEVELOPER_APP_UPDATE_CONFIG,
-    latestVersion: APP_BASE_VERSION,
-    currentVersion: APP_BASE_VERSION,
-    minRequiredVersion: APP_BASE_VERSION,
-    isMandatory: false,
-    releaseDate: new Date().toISOString().split('T')[0],
-  };
-
-  const updated: DeveloperSettings = {
-    ...current,
-    appUpdate: resetConfig,
-  };
-
-  await saveDeveloperSettings(updated);
-  return updated;
-}
-
 export interface SaveDeveloperSettingsResult {
   savedLocally: boolean;
   syncedToCloud: boolean;
@@ -1172,6 +1185,7 @@ export async function saveDeveloperSettings(
     legalConfig: sanitizeLegalConfig(settings.legalConfig || currentLocal.legalConfig),
     languageConfig: sanitizeLanguageConfig(settings.languageConfig || currentLocal.languageConfig),
     shareApp: sanitizeShareAppConfig(settings.shareApp || currentLocal.shareApp),
+    appUpdate: sanitizeAppUpdateConfig(settings.appUpdate || currentLocal.appUpdate),
     licenses: Array.isArray(settings.licenses) ? settings.licenses : currentLocal.licenses,
     showSponsorsInFooter: resolvedShowSponsors,
     sponsorsEnabled: resolvedShowSponsors,
@@ -1236,7 +1250,8 @@ export async function fetchRemoteDeveloperSettings(): Promise<DeveloperSettings 
           data.licenses ||
           data.donations ||
           data.shareApp ||
-          data.legalConfig)
+          data.legalConfig ||
+          data.appUpdate)
       ) {
         const mergedRemote = {
           ...localCurrent,
@@ -1285,7 +1300,8 @@ export function subscribeToDeveloperSettings(
               data.licenses ||
               data.donations ||
               data.shareApp ||
-              data.legalConfig)
+              data.legalConfig ||
+              data.appUpdate)
           ) {
             const localCurrent = getDeveloperSettings();
             const mergedRemote = {
@@ -3464,93 +3480,21 @@ export function calculateAppStorageUsage(): {
 }
 
 /**
- * Get current App Update Announcement Configuration from Developer Settings
+ * Get current sanitized App Update Announcement Configuration from Developer Settings
  */
 export function getDeveloperAppUpdateConfig(): DeveloperAppUpdateConfig {
   const settings = getDeveloperSettings();
-  return settings.appUpdate || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG;
+  return sanitizeAppUpdateConfig(settings.appUpdate);
 }
 
 /**
- * Save App Update Announcement Configuration to Developer Settings & Cloud
+ * Filter out legacy update-type broadcasts so the unified 4-language update banner
+ * is the sole update notification across the platform.
  */
-export async function saveDeveloperAppUpdateConfig(
-  config: DeveloperAppUpdateConfig
-): Promise<{ success: boolean; message: string }> {
-  try {
-    const currentSettings = getDeveloperSettings();
-    const updatedSettings: DeveloperSettings = {
-      ...currentSettings,
-      appUpdate: {
-        ...config,
-      },
-      lastUpdated: new Date().toISOString(),
-    };
-
-    await saveDeveloperSettings(updatedSettings);
-    return {
-      success: true,
-      message: `Konfigirasyon anons mizajou v${config.latestVersion} anrejistre avèk siksè nan sistèm nan.`,
-    };
-  } catch (err: any) {
-    console.error('Error saving developer app update config:', err);
-    return {
-      success: false,
-      message: err?.message || 'Erè pandan anrejistreman konfigirasyon mizajou a.',
-    };
-  }
-}
-
-/**
- * Broadcast App Update as an urgent or official developer broadcast to all churches
- */
-export async function broadcastUpdateAnnouncement(
-  config: DeveloperAppUpdateConfig
-): Promise<{ success: boolean; message: string }> {
-  try {
-    const title = `Mizajou Disponib (v${config.latestVersion})`;
-    const message = `Nouvo vèsyon v${config.latestVersion} disponib kounye a sou ${config.downloadUrl}. Tanpri telechaje l pou benefisye tout dènye amelyorasyon yo.`;
-
-    const broadcast: DeveloperBroadcast = {
-      id: `upd_bcast_${Date.now()}`,
-      title,
-      message,
-      type: 'update',
-      targetChurchId: 'ALL',
-      createdAt: new Date().toISOString(),
-      active: config.enabled,
-      priority: config.isMandatory ? 'urgent' : 'normal',
-    };
-
-    const currentSettings = getDeveloperSettings();
-    const existingBroadcasts = currentSettings.broadcasts || [];
-    // Replace previous update broadcast if any
-    const filteredBroadcasts = existingBroadcasts.filter(
-      (b) => !(b?.title || '').toLowerCase().includes('mizajou disponib') && b?.type !== 'update'
-    );
-
-    const updatedSettings: DeveloperSettings = {
-      ...currentSettings,
-      broadcasts: [broadcast, ...filteredBroadcasts],
-      appUpdate: {
-        ...config,
-        lastBroadcastedAt: new Date().toISOString(),
-      },
-      lastUpdated: new Date().toISOString(),
-    };
-
-    await saveDeveloperSettings(updatedSettings);
-    return {
-      success: true,
-      message: `Kominike mizajou v${config.latestVersion} pibliye nan tout flòt legliz yo avèk siksè!`,
-    };
-  } catch (err: any) {
-    console.error('Error broadcasting update announcement:', err);
-    return {
-      success: false,
-      message: err?.message || 'Erè pandan piblikasyon anons mizajou a.',
-    };
-  }
+export function isLegacyUpdateBroadcast(broadcast: DeveloperBroadcast | null | undefined): boolean {
+  if (!broadcast) return false;
+  if (broadcast.type === 'update') return true;
+  return (broadcast.title || '').toLowerCase().includes('mizajou disponib');
 }
 
 

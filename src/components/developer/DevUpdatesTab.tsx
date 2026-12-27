@@ -6,16 +6,16 @@ import {
   DeveloperAppUpdateConfig,
 } from '../../types';
 import {
-  saveDeveloperAppUpdateConfig,
-  broadcastUpdateAnnouncement,
   DEFAULT_DEVELOPER_APP_UPDATE_CONFIG,
+  sanitizeAppUpdateConfig,
+  isLegacyUpdateBroadcast,
 } from '../../utils/developerStorage';
 import {
   resetDismissedUpdate,
-  dismissCurrentUpdate,
-  setUserInstalledVersion,
   notifyAppUpdateChanged,
   isVersionNewer,
+  sanitizeHttpsDownloadUrl,
+  OFFICIAL_UPDATE_DOWNLOAD_URL,
 } from '../../services/appUpdateService';
 import { APP_BASE_VERSION } from '../../version';
 import { useToast } from '../../context/ToastContext';
@@ -56,34 +56,20 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
   language = 'ht',
 }) => {
   const toast = useToast();
-  const currentConfig: DeveloperAppUpdateConfig =
-    settings.appUpdate || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG;
+  const currentConfig: DeveloperAppUpdateConfig = sanitizeAppUpdateConfig(settings.appUpdate);
 
-  const sanitizeInitialVersion = (val?: string) => {
-    if (!val || val === '2.5.0' || val === '2.4.0' || val === '2.0.0') {
-      return APP_BASE_VERSION;
-    }
-    return val;
-  };
-
-  // Form State
+  // Form State (currentVersion is strictly read-only from package.json)
   const [enabled, setEnabled] = useState<boolean>(currentConfig.enabled ?? true);
-  const [latestVersion, setLatestVersion] = useState<string>(
-    sanitizeInitialVersion(currentConfig.latestVersion)
-  );
-  const [currentVersion, setCurrentVersion] = useState<string>(
-    sanitizeInitialVersion(currentConfig.currentVersion)
-  );
+  const [latestVersion, setLatestVersion] = useState<string>(currentConfig.latestVersion);
+  const currentVersion = APP_BASE_VERSION;
   const [minRequiredVersion, setMinRequiredVersion] = useState<string>(
-    sanitizeInitialVersion(currentConfig.minRequiredVersion)
+    currentConfig.minRequiredVersion || APP_BASE_VERSION
   );
-  const [downloadUrl, setDownloadUrl] = useState<string>(
-    currentConfig.downloadUrl || 'https://omnichurch.download'
-  );
+  const [downloadUrl, setDownloadUrl] = useState<string>(currentConfig.downloadUrl);
   const [channel, setChannel] = useState<'stable' | 'beta' | 'rc'>(
     currentConfig.channel || 'stable'
   );
-  const [isMandatory, setIsMandatory] = useState<boolean>(currentConfig.isMandatory || false);
+  const [isMandatory, setIsMandatory] = useState<boolean>(Boolean(currentConfig.isMandatory));
   const [releaseDate, setReleaseDate] = useState<string>(
     currentConfig.releaseDate || new Date().toISOString().split('T')[0]
   );
@@ -144,38 +130,42 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
     }));
   };
 
-  // Save Configuration
+  const buildSanitizedConfig = (overrides?: Partial<DeveloperAppUpdateConfig>): DeveloperAppUpdateConfig => {
+    const rawTrimmedUrl = downloadUrl.trim();
+    const safeUrl = sanitizeHttpsDownloadUrl(rawTrimmedUrl);
+    if (rawTrimmedUrl && rawTrimmedUrl !== safeUrl) {
+      setDownloadUrl(safeUrl);
+      toast.warning(
+        'URL Korije sou HTTPS',
+        `Sèlman lyen HTTPS valide yo aksepte. Sistèm nan retounen sou ${safeUrl}.`
+      );
+    }
+
+    return sanitizeAppUpdateConfig({
+      enabled,
+      latestVersion: latestVersion.trim(),
+      currentVersion: APP_BASE_VERSION,
+      minRequiredVersion: minRequiredVersion.trim(),
+      downloadUrl: safeUrl,
+      channel,
+      isMandatory,
+      releaseDate,
+      targetPlatform,
+      highlights,
+      importantNotice,
+      lastBroadcastedAt: currentConfig.lastBroadcastedAt,
+      ...overrides,
+    });
+  };
+
+  // Save Configuration (single write via parent onUpdateSettings, which reports true cloud sync status)
   const handleSaveUpdateConfig = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setIsSaving(true);
     try {
-      const newConfig: DeveloperAppUpdateConfig = {
-        enabled,
-        latestVersion: latestVersion.trim(),
-        currentVersion: currentVersion.trim(),
-        minRequiredVersion: minRequiredVersion.trim(),
-        downloadUrl: downloadUrl.trim() || 'https://omnichurch.download',
-        channel,
-        isMandatory,
-        releaseDate,
-        targetPlatform,
-        highlights,
-        importantNotice,
-        lastBroadcastedAt: currentConfig.lastBroadcastedAt,
-      };
-
-      const res = await saveDeveloperAppUpdateConfig(newConfig);
+      const newConfig = buildSanitizedConfig();
       await onUpdateSettings({ appUpdate: newConfig });
       notifyAppUpdateChanged();
-
-      if (res.success) {
-        toast.success(
-          'Konfigirasyon Mizajou Sove ✓',
-          `Vèsyon v${newConfig.latestVersion} aktyèl sou sit ${newConfig.downloadUrl}.`
-        );
-      } else {
-        toast.error('Erè', res.message);
-      }
     } catch (err: any) {
       toast.error('Erè', err?.message || 'Pa ka sove konfigirasyon an.');
     } finally {
@@ -183,35 +173,36 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
     }
   };
 
-  // Reset All Versions to Baseline 1.0.0 (Unblock and unify on equal footing)
+  // Reset release config to baseline APP_BASE_VERSION (single write)
   const handleResetAllToBaseline = async () => {
     setIsSaving(true);
     try {
+      const today = new Date().toISOString().split('T')[0];
       setLatestVersion(APP_BASE_VERSION);
-      setCurrentVersion(APP_BASE_VERSION);
       setMinRequiredVersion(APP_BASE_VERSION);
       setIsMandatory(false);
+      setReleaseDate(today);
 
-      const resetConfig: DeveloperAppUpdateConfig = {
+      const resetConfig = sanitizeAppUpdateConfig({
         ...currentConfig,
         enabled: true,
         latestVersion: APP_BASE_VERSION,
         currentVersion: APP_BASE_VERSION,
         minRequiredVersion: APP_BASE_VERSION,
+        downloadUrl: sanitizeHttpsDownloadUrl(downloadUrl),
         isMandatory: false,
-        releaseDate: new Date().toISOString().split('T')[0],
-      };
+        releaseDate: today,
+      });
 
-      await saveDeveloperAppUpdateConfig(resetConfig);
-      await onUpdateSettings({ appUpdate: resetConfig });
-      setUserInstalledVersion(APP_BASE_VERSION);
-      dismissCurrentUpdate();
-      notifyAppUpdateChanged();
-
-      toast.success(
-        `Tout Vèsyon Reyinisyalize sou v${APP_BASE_VERSION} ✓`,
-        `Tout sistèm nan mete sou menm pye egalite (${APP_BASE_VERSION}). Popup la pa bloke ankò!`
+      const cleanedBroadcasts = (settings.broadcasts || []).filter(
+        (b) => !isLegacyUpdateBroadcast(b)
       );
+      await onUpdateSettings({
+        appUpdate: resetConfig,
+        broadcasts: cleanedBroadcasts,
+      });
+      resetDismissedUpdate();
+      notifyAppUpdateChanged();
     } catch (err: any) {
       toast.error('Erè pandan reyinisyalizasyon an', err?.message || 'Erè enprevizib.');
     } finally {
@@ -219,41 +210,28 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
     }
   };
 
-  // Broadcast to All Churches
+  // Publish unified 4-language update notification (single write, no duplicate update broadcast)
   const handleBroadcastAnnouncement = async () => {
     setIsBroadcasting(true);
     try {
-      const configToBroadcast: DeveloperAppUpdateConfig = {
-        enabled,
-        latestVersion: latestVersion.trim(),
-        currentVersion: currentVersion.trim(),
-        minRequiredVersion: minRequiredVersion.trim(),
-        downloadUrl: downloadUrl.trim() || 'https://omnichurch.download',
-        channel,
-        isMandatory,
-        releaseDate,
-        targetPlatform,
-        highlights,
-        importantNotice,
-      };
-
-      const res = await broadcastUpdateAnnouncement(configToBroadcast);
-      // Refresh parent settings
-      await onUpdateSettings({
-        appUpdate: {
-          ...configToBroadcast,
-          lastBroadcastedAt: new Date().toISOString(),
-        },
+      const publishedConfig = buildSanitizedConfig({
+        enabled: true,
+        lastBroadcastedAt: new Date().toISOString(),
       });
-      notifyAppUpdateChanged();
+      setEnabled(true);
 
-      if (res.success) {
-        toast.success('Piblikasyon Reyisi ✓', res.message);
-      } else {
-        toast.error('Erè Piblikasyon', res.message);
-      }
+      const cleanedBroadcasts = (settings.broadcasts || []).filter(
+        (b) => !isLegacyUpdateBroadcast(b)
+      );
+
+      await onUpdateSettings({
+        appUpdate: publishedConfig,
+        broadcasts: cleanedBroadcasts,
+      });
+      resetDismissedUpdate();
+      notifyAppUpdateChanged();
     } catch (err: any) {
-      toast.error('Erè', err?.message || 'Pa ka difize kominike a.');
+      toast.error('Erè', err?.message || 'Pa ka pibliye mizajou a.');
     } finally {
       setIsBroadcasting(false);
     }
@@ -275,12 +253,12 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
       <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-slate-900 via-[#0D1527] to-slate-900 border border-slate-800 relative overflow-hidden shadow-xl">
         <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="flex items-start gap-4">
+        <div className="relative z-10 flex flex-col gap-4">
+          <div className="flex items-start gap-4 w-full">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 to-amber-500 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-amber-400/20 shrink-0 border border-amber-300">
               <Sparkles className="w-6 h-6" />
             </div>
-            <div>
+            <div className="flex-1 min-w-0 w-full flex flex-col">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">
                   Sant Jesyon & Piblikasyon Mizajou
@@ -303,15 +281,17 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                Kontwole an tan reyèl anons mizajou yo pou tout itilizatè OmniChurch. Mete ajou nimewo vèsyon, nòt piblikasyon nan 4 lang, ak lyen telechajman ofisyèl la sou{' '}
-                <span className="text-amber-300 font-mono font-bold">{downloadUrl}</span>.
+              <p className="w-full max-w-none mt-2.5 pt-2.5 border-t border-slate-800/80 flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400 leading-relaxed">
+                <span>
+                  Kontwole an tan reyèl anons mizajou yo pou tout itilizatè OmniChurch. Mete ajou nimewo vèsyon, nòt piblikasyon nan 4 lang, ak lyen telechajman ofisyèl la sou
+                </span>
+                <span className="text-amber-300 font-mono font-bold shrink-0">{downloadUrl}</span>
               </p>
             </div>
           </div>
 
           {/* Quick Action Buttons */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               id="btn-dev-preview-update-modal"
@@ -465,31 +445,21 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
               </div>
             </div>
 
-            {/* Current App Version Baseline */}
+            {/* Current App Version Baseline (strictly read-only from package.json) */}
             <div className="space-y-1.5">
               <label className="font-bold text-slate-300 block">
-                Vèsyon Aktyèl Aplikasyon an (Current Base) *
+                Vèsyon Aktyèl Aplikasyon an (package.json)
               </label>
               <input
                 type="text"
-                required
-                placeholder={APP_BASE_VERSION}
+                readOnly
                 value={currentVersion}
-                onChange={(e) => setCurrentVersion(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 font-mono text-sm focus:outline-none focus:border-amber-400 transition-colors"
+                aria-readonly="true"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 font-mono text-sm cursor-not-allowed"
               />
-              <div className="flex items-center justify-between">
-                <p className="text-[10px] text-slate-400">
-                  Vèsyon ki enstale nan app a kounye a (baze sou bati a).
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setCurrentVersion(APP_BASE_VERSION)}
-                  className="text-[10px] text-amber-400 hover:text-amber-300 underline font-mono cursor-pointer"
-                >
-                  Mete v{APP_BASE_VERSION} (package.json)
-                </button>
-              </div>
+              <p className="text-[10px] text-slate-400">
+                Lekti sèlman — detekte otomatikman depi <code className="text-amber-300">package.json</code>.
+              </p>
             </div>
 
             {/* Min Required Version */}
@@ -521,9 +491,9 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
             {/* Download URL */}
             <div className="sm:col-span-2 space-y-1.5">
               <label className="font-bold text-slate-300 flex items-center justify-between">
-                <span>Sit Telechajman Ofisyèl *</span>
+                <span>Sit Telechajman Ofisyèl (HTTPS) *</span>
                 <a
-                  href={downloadUrl}
+                  href={sanitizeHttpsDownloadUrl(downloadUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-[11px] text-amber-400 hover:underline flex items-center gap-1 font-mono font-normal"
@@ -536,7 +506,7 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
                 <input
                   type="url"
                   required
-                  placeholder="https://omnichurch.download"
+                  placeholder={OFFICIAL_UPDATE_DOWNLOAD_URL}
                   value={downloadUrl}
                   onChange={(e) => setDownloadUrl(e.target.value)}
                   className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 font-mono text-xs focus:outline-none focus:border-amber-400 transition-colors"
@@ -544,7 +514,7 @@ export const DevUpdatesTab: React.FC<DevUpdatesTabProps> = ({
                 <Download className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
               </div>
               <p className="text-[10px] text-slate-400">
-                Sit prensipal kote tout itilizatè ka telechaje dènye dosye yo: <span className="text-amber-300 font-bold">https://omnichurch.download</span>
+                Aksepte sèlman URL <span className="text-amber-300 font-bold">https://</span> valide (defò: {OFFICIAL_UPDATE_DOWNLOAD_URL}).
               </p>
             </div>
 

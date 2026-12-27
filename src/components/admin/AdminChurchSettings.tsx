@@ -110,8 +110,8 @@ import { APP_BASE_VERSION as version } from "../../version";
 import { isValidRnc } from "../../utils/rncValidator";
 import {
   getAppVersionInfo,
-  preserveSessionBeforeUpdate,
   executeAppUpdateDownload,
+  sanitizeHttpsDownloadUrl,
 } from "../../services/appUpdateService";
 import { AdminRncVerificationSection } from "./AdminRncVerificationSection";
 import { SignatureDrawModal } from "../common/SignatureDrawModal";
@@ -180,6 +180,7 @@ export const AdminChurchSettings: React.FC<any> = ({
     unlinkChurchAdminGoogleAccount
   } = useAuth();
   const [activeSubTab, setActiveSubTab] = reactExports.useState("profile");
+  const [isEditingProfile, setIsEditingProfile] = reactExports.useState(false);
   const [churchToDelete, setChurchToDelete] = reactExports.useState(null);
   const [deletePasscode, setDeletePasscode] = reactExports.useState("");
   const [showDeletePasscode, setShowDeletePasscode] = reactExports.useState(false);
@@ -441,6 +442,7 @@ export const AdminChurchSettings: React.FC<any> = ({
     setLogoUrl(activeChurch.logoUrl || "");
     if (syncedChurchIdRef.current !== activeChurch.id) {
       syncedChurchIdRef.current = activeChurch.id;
+      setIsEditingProfile(false);
       setAdminPasscode(activeChurch.adminPasscode || "");
       setIsPasscodeDirty(false);
       setQuickPinEnabled(Boolean(activeChurch.quickPinEnabled));
@@ -1044,6 +1046,7 @@ export const AdminChurchSettings: React.FC<any> = ({
       setIsPasscodeDirty(false);
     }
     setSavedSuccess(true);
+    setIsEditingProfile(false);
     toast.success(
       isEs ? "¡Ajustes Guardados!" : isFr ? "Paramètres Enregistrés !" : isEn ? "Settings Saved!" : "Paramèt Anrejistre!",
       isEs ? `Toda la configuración para "${updated.name}" ha sido actualizada.` : isFr ? `Toute la configuration pour "${updated.name}" a été mise à jour.` : isEn ? `Configuration for "${updated.name}" has been successfully updated.` : `Tout konfigirasyon pou "${updated.name}" mete ajou.`
@@ -1587,10 +1590,51 @@ export const AdminChurchSettings: React.FC<any> = ({
     ] }),
     activeSubTab === "profile" && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-6", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("form", { onSubmit: handleSaveCurrentChurch, className: "space-y-6", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "bg-[#1E293B] rounded-3xl border border-slate-700/80 p-6 shadow-xl space-y-5 text-slate-200", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "border-b border-slate-700/80 pb-3 flex items-center justify-between", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("h3", { className: "font-bold text-base text-white flex items-center gap-2", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(Building2, { className: "w-5 h-5 text-amber-400" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Perfil y Datos Oficiales de la Iglesia" : isFr ? "Profil et Informations Officielles de l’Église" : isEn ? "Church Profile and Official Information" : "Pwofil & Detay Ofisyèl Legliz la" })
-        ] }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "border-b border-slate-700/80 pb-3 flex flex-wrap items-center justify-between gap-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2.5 flex-wrap", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("h3", { className: "font-bold text-base text-white flex items-center gap-2", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Building2, { className: "w-5 h-5 text-amber-400" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Perfil y Datos Oficiales de la Iglesia" : isFr ? "Profil et Informations Officielles de l’Église" : isEn ? "Church Profile and Official Information" : "Pwofil & Detay Ofisyèl Legliz la" })
+            ] }),
+            isEditingProfile ? /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold inline-flex items-center gap-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(PenTool, { className: "w-3 h-3" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Modo Edición Activo" : isFr ? "Mode Édition Actif" : isEn ? "Editing Mode Active" : "Mòd Modifikasyon Aktif" })
+            ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-semibold inline-flex items-center gap-1", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Lock, { className: "w-3 h-3 text-emerald-400" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Protegido contra cambios accidentales" : isFr ? "Protégé contre les modifications accidentelles" : isEn ? "Protected against accidental edits" : "Pwoteje kont modifikasyon aksidantèl" })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", {
+            type: "button",
+            id: "btn-toggle-edit-church-profile",
+            onClick: () => {
+              if (isEditingProfile) {
+                setName(activeChurch.name || "");
+                setCode(activeChurch.code || "");
+                setPastor(activeChurch.pastor || "");
+                setAddress(activeChurch.address || "");
+                setCity(formatChurchLocationWithDetectedCountry(activeChurch.city, language));
+                setPhone(activeChurch.phone || "");
+                setEmail(activeChurch.email || "");
+                setWebsite(activeChurch.website || "");
+                setMotto(activeChurch.motto || "");
+                setIsEditingProfile(false);
+              } else {
+                setIsEditingProfile(true);
+              }
+            },
+            className: isEditingProfile
+              ? "px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-all"
+              : "px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5 shadow-md shadow-amber-400/15 cursor-pointer transition-all active:scale-95",
+            children: isEditingProfile ? [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Lock, { className: "w-3.5 h-3.5 text-amber-400" }, "icon-lock"),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Cancelar / Bloquear" : isFr ? "Annuler / Verrouiller" : isEn ? "Cancel / Lock" : "Anile / Bloke Pwofil la" }, "txt-lock")
+            ] : [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(PenTool, { className: "w-3.5 h-3.5" }, "icon-edit"),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Editar Perfil" : isFr ? "Modifier le Profil" : isEn ? "Edit Church Profile" : "Modifye Pwofil Legliz la" }, "txt-edit")
+            ]
+          })
+        ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "grid grid-cols-1 md:grid-cols-2 gap-4", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { id: "admin-profile-photo-card", className: "p-4 rounded-2xl bg-slate-900/75 border border-slate-700/80 flex items-center gap-4", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "relative w-16 h-16 rounded-full bg-slate-800 border-2 border-amber-400/70 flex items-center justify-center overflow-hidden shrink-0 shadow-lg", children: resolvedAdminAvatarPreview ? /* @__PURE__ */ jsxRuntimeExports.jsx("img", { src: resolvedAdminAvatarPreview, alt: activeChurch.pastor || "Admin", referrerPolicy: "no-referrer", className: "w-full h-full object-cover" }) : /* @__PURE__ */ jsxRuntimeExports.jsx(UserIcon, { className: "w-7 h-7 text-amber-300" }) }),
@@ -1607,9 +1651,9 @@ export const AdminChurchSettings: React.FC<any> = ({
                 /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                   type: "button",
                   id: "btn-upload-admin-profile-photo",
-                  disabled: isUpdatingAdminPhoto,
-                  onClick: () => { if (adminPhotoInputRef.current) adminPhotoInputRef.current.click(); },
-                  className: "px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors",
+                  disabled: !isEditingProfile || isUpdatingAdminPhoto,
+                  onClick: () => { if (isEditingProfile && adminPhotoInputRef.current) adminPhotoInputRef.current.click(); },
+                  className: "px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors",
                   children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(Upload, { className: "w-3.5 h-3.5" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isUpdatingAdminPhoto ? (isEn ? "Saving..." : "Ap anrejistre...") : resolvedAdminAvatarPreview ? (isEs ? "Cambiar Foto" : isFr ? "Changer la Photo" : isEn ? "Change Photo" : "Chanje Foto") : (isEs ? "Subir Foto" : isFr ? "Ajouter Photo" : isEn ? "Upload Photo" : "Mete yon Foto") })
@@ -1618,9 +1662,9 @@ export const AdminChurchSettings: React.FC<any> = ({
                 googleUser && googleUser.photoURL && adminProfilePhoto !== googleUser.photoURL && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                   type: "button",
                   id: "btn-use-google-admin-photo",
-                  disabled: isUpdatingAdminPhoto,
+                  disabled: !isEditingProfile || isUpdatingAdminPhoto,
                   onClick: handleUseGoogleAdminPhoto,
-                  className: "px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors",
+                  className: "px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors",
                   children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(RefreshCw, { className: "w-3 h-3" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Usar Foto Google" : isFr ? "Photo Google" : isEn ? "Use Google Photo" : "Itilize Foto Google" })
@@ -1629,9 +1673,9 @@ export const AdminChurchSettings: React.FC<any> = ({
                 resolvedAdminAvatarPreview && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                   type: "button",
                   id: "btn-remove-admin-profile-photo",
-                  disabled: isUpdatingAdminPhoto,
+                  disabled: !isEditingProfile || isUpdatingAdminPhoto,
                   onClick: handleRemoveAdminProfilePhoto,
-                  className: "px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors",
+                  className: "px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors",
                   children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { className: "w-3 h-3" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Quitar" : isFr ? "Retirer" : isEn ? "Remove" : "Retire" })
@@ -1655,9 +1699,9 @@ export const AdminChurchSettings: React.FC<any> = ({
                 /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                   type: "button",
                   id: "btn-upload-church-logo",
-                  disabled: isUpdatingLogoPhoto,
-                  onClick: () => { if (churchLogoInputRef.current) churchLogoInputRef.current.click(); },
-                  className: "px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors",
+                  disabled: !isEditingProfile || isUpdatingLogoPhoto,
+                  onClick: () => { if (isEditingProfile && churchLogoInputRef.current) churchLogoInputRef.current.click(); },
+                  className: "px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors",
                   children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(Upload, { className: "w-3.5 h-3.5" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isUpdatingLogoPhoto ? (isEn ? "Saving..." : "Ap anrejistre...") : logoUrl.trim() ? (isEs ? "Cambiar Logo" : isFr ? "Changer Logo" : isEn ? "Change Logo" : "Chanje Logo") : (isEs ? "Subir Logo" : isFr ? "Ajouter Logo" : isEn ? "Upload Logo" : "Mete Logo Legliz") })
@@ -1666,9 +1710,9 @@ export const AdminChurchSettings: React.FC<any> = ({
                 logoUrl.trim() && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", {
                   type: "button",
                   id: "btn-remove-church-logo",
-                  disabled: isUpdatingLogoPhoto,
+                  disabled: !isEditingProfile || isUpdatingLogoPhoto,
                   onClick: handleRemoveChurchLogo,
-                  className: "px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors",
+                  className: "px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors",
                   children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(Trash2, { className: "w-3 h-3" }),
                     /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Quitar" : isFr ? "Retirer" : isEn ? "Remove" : "Retire" })
@@ -1701,10 +1745,11 @@ export const AdminChurchSettings: React.FC<any> = ({
               {
                 type: "text",
                 required: true,
+                disabled: !isEditingProfile,
                 placeholder: "eg: EGT01",
                 value: code,
                 onChange: (e3) => setCode(e3.target.value),
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white font-mono font-bold focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white font-mono font-bold focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] }),
@@ -1715,10 +1760,11 @@ export const AdminChurchSettings: React.FC<any> = ({
               {
                 type: "text",
                 required: true,
+                disabled: !isEditingProfile,
                 placeholder: isEs ? "ej: Pastor Juan Morales" : isFr ? "ex: Pasteur Jean-Robert Louis" : isEn ? "e.g., Pastor John Smith" : "eg: Pastè André Joseph",
                 value: pastor,
                 onChange: (e3) => setPastor(e3.target.value),
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none font-semibold"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none font-semibold disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] })
@@ -1730,9 +1776,10 @@ export const AdminChurchSettings: React.FC<any> = ({
             {
               type: "text",
               required: true,
+              disabled: !isEditingProfile,
               value: name2,
               onChange: (e3) => setName(e3.target.value),
-              className: "w-full px-3.5 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white text-sm font-bold focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+              className: "w-full px-3.5 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white text-sm font-bold focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
             }
           )
         ] }),
@@ -1746,10 +1793,11 @@ export const AdminChurchSettings: React.FC<any> = ({
               "input",
               {
                 type: "text",
+                disabled: !isEditingProfile,
                 value: address,
                 onChange: (e3) => setAddress(e3.target.value),
                 placeholder: isEs ? "ej: Av. Central #123" : isFr ? "ex: 45, Route de Frères" : isEn ? "e.g., 123 Main Street" : "eg: 45, Route de Frères",
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] }),
@@ -1761,9 +1809,9 @@ export const AdminChurchSettings: React.FC<any> = ({
                 {
                   type: "button",
                   id: "btn-auto-detect-church-country",
-                  disabled: isDetectingChurchLocation,
+                  disabled: !isEditingProfile || isDetectingChurchLocation,
                   onClick: handleAutoDetectChurchPosition,
-                  className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 text-amber-300 text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50",
+                  className: "inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 text-amber-300 text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
                   title: isEs ? "Detectar país y ubicación automáticamente" : isFr ? "Détecter le pays et la position automatiquement" : isEn ? "Auto-detect church position and country" : "Detekte pozisyon legliz la ak non peyi a otomatikman",
                   children: [
                     /* @__PURE__ */ jsxRuntimeExports.jsx(MapPin, { className: `w-3 h-3 ${isDetectingChurchLocation ? "animate-bounce" : ""}` }),
@@ -1776,6 +1824,7 @@ export const AdminChurchSettings: React.FC<any> = ({
               "input",
               {
                 type: "text",
+                disabled: !isEditingProfile,
                 value: city,
                 onChange: (e3) => setCity(e3.target.value),
                 onBlur: () => {
@@ -1784,7 +1833,7 @@ export const AdminChurchSettings: React.FC<any> = ({
                   }
                 },
                 placeholder: isEs ? `ej: Santo Domingo, ${detectedCountryInfo.countryName}` : isFr ? `ex: Port-au-Prince, ${detectedCountryInfo.countryName}` : isEn ? `e.g., Miami, ${detectedCountryInfo.countryName}` : `eg: Pòtoprens, ${detectedCountryInfo.countryName}`,
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] })
@@ -1799,10 +1848,11 @@ export const AdminChurchSettings: React.FC<any> = ({
               "input",
               {
                 type: "text",
+                disabled: !isEditingProfile,
                 value: phone,
                 onChange: (e3) => setPhone(e3.target.value),
                 placeholder: "eg: +1 809-000-0000",
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] }),
@@ -1815,10 +1865,11 @@ export const AdminChurchSettings: React.FC<any> = ({
               "input",
               {
                 type: "email",
+                disabled: !isEditingProfile,
                 value: email,
                 onChange: (e3) => setEmail(e3.target.value),
                 placeholder: "eg: contacto@iglesia.org",
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] }),
@@ -1831,10 +1882,11 @@ export const AdminChurchSettings: React.FC<any> = ({
               "input",
               {
                 type: "text",
+                disabled: !isEditingProfile,
                 value: website,
                 onChange: (e3) => setWebsite(e3.target.value),
                 placeholder: "eg: https://iglesia.org",
-                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none"
+                className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed"
               }
             )
           ] })
@@ -1845,10 +1897,11 @@ export const AdminChurchSettings: React.FC<any> = ({
             "input",
             {
               type: "text",
+              disabled: !isEditingProfile,
               value: motto,
               onChange: (e3) => setMotto(e3.target.value),
               placeholder: isEs ? "ej: Al servicio de Cristo con amor, fe y devoción" : isFr ? "ex: Au service du Christ avec amour, foi et dévotion" : isEn ? "e.g., Serving Christ with love, faith, and devotion" : "eg: Nan sèvis Kris la ak renmen, lafwa ak devosyon",
-              className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none italic"
+              className: "w-full px-3 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white focus:ring-1 focus:ring-amber-400 focus:border-amber-400 focus:outline-none italic disabled:opacity-75 disabled:cursor-not-allowed"
             }
           )
         ] }),
@@ -1886,18 +1939,38 @@ export const AdminChurchSettings: React.FC<any> = ({
             })
           ] });
         })(),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "pt-3 border-t border-slate-700/80 flex items-center justify-end", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "button",
-          {
-            type: "submit",
-            id: "btn-save-profile-settings",
-            className: "px-6 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center gap-2 shadow-lg shadow-amber-400/20 cursor-pointer transition-all active:scale-95",
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx(Save, { className: "w-4 h-4" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Guardar Perfil" : isFr ? "Enregistrer le Profil" : isEn ? "Save Profile" : "Anrejistre Pwofil la" })
-            ]
-          }
-        ) })
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "pt-3 border-t border-slate-700/80 flex flex-wrap items-center justify-between gap-3", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "text-[11px] text-slate-400 flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(Lock, { className: `w-3.5 h-3.5 shrink-0 ${isEditingProfile ? "text-amber-400" : "text-emerald-400"}` }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEditingProfile ? (isEs ? "Edición desbloqueada. Recuerde guardar sus cambios." : isFr ? "Édition déverrouillée. N’oubliez pas d’enregistrer." : isEn ? "Editing unlocked. Remember to save your changes." : "Modifikasyon debloke. Sonje klike sou Anrejistre lè w fini.") : (isEs ? "Perfil bloqueado por seguridad. Pulse «Editar Perfil» para modificar." : isFr ? "Profil verrouillé par sécurité. Cliquez sur « Modifier le Profil » pour éditer." : isEn ? "Profile locked for safety. Click 'Edit Church Profile' to make changes." : "Pwofil la bloke pou sekirite. Klike sou « Modifye Pwofil Legliz la » pou fè chanjman.") })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 ml-auto", children: [
+            !isEditingProfile ? /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "button",
+              {
+                type: "button",
+                id: "btn-unlock-profile-settings-bottom",
+                onClick: () => setIsEditingProfile(true),
+                className: "px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 font-extrabold text-xs flex items-center gap-2 cursor-pointer transition-all",
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(PenTool, { className: "w-4 h-4" }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Editar Perfil" : isFr ? "Modifier le Profil" : isEn ? "Edit Church Profile" : "Modifye Pwofil Legliz la" })
+                ]
+              }
+            ) : /* @__PURE__ */ jsxRuntimeExports.jsxs(
+              "button",
+              {
+                type: "submit",
+                id: "btn-save-profile-settings",
+                className: "px-6 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center gap-2 shadow-lg shadow-amber-400/20 cursor-pointer transition-all active:scale-95",
+                children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx(Save, { className: "w-4 h-4" }),
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Guardar Perfil" : isFr ? "Enregistrer le Profil" : isEn ? "Save Profile" : "Anrejistre Pwofil la" })
+                ]
+              }
+            )
+          ] })
+        ] })
       ] }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "mt-6 bg-[#1E293B] rounded-3xl border border-rose-900/50 p-6 shadow-xl space-y-4 text-slate-200", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-3 border-b border-rose-900/40 pb-3", children: [
@@ -2768,21 +2841,21 @@ export const AdminChurchSettings: React.FC<any> = ({
             /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "flex items-center gap-2", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
               "a",
               {
-                href: versionInfo.downloadUrl,
+                href: sanitizeHttpsDownloadUrl(versionInfo.downloadUrl),
                 target: "_blank",
                 rel: "noopener noreferrer",
-                onClick: () => {
-                  preserveSessionBeforeUpdate();
+                onClick: (e) => {
+                  e.preventDefault();
+                  const targetUrl = executeAppUpdateDownload(versionInfo.downloadUrl);
                   toast.success(
                     isEs ? "Sesión Preservada" : isEn ? "Session Preserved" : isFr ? "Session Préservée" : "Sesyon w Konsève",
-                    isEs ? "Abriendo el sitio de descarga https://omnichurch.download" : isEn ? "Opening download site https://omnichurch.download" : isFr ? "Ouverture du site https://omnichurch.download" : "N ap ouvri sit telechajman an https://omnichurch.download"
+                    isEs ? `Abriendo el sitio de descarga ${targetUrl}` : isEn ? `Opening download site ${targetUrl}` : isFr ? `Ouverture du site ${targetUrl}` : `N ap ouvri sit telechajman an ${targetUrl}`
                   );
-                  executeAppUpdateDownload();
                 },
                 className: "px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md shadow-amber-400/20 transition-all cursor-pointer",
                 children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsx(Download, { className: "w-3.5 h-3.5 text-slate-950" }),
-                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Descargar en omnichurch.download" : isEn ? "Download at omnichurch.download" : isFr ? "Télécharger sur omnichurch.download" : "Telechaje sou omnichurch.download" })
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: isEs ? "Descargar actualización" : isEn ? "Download update" : isFr ? "Télécharger la mise à jour" : "Telechaje mizajou a" })
                 ]
               }
             ) })

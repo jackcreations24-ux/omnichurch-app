@@ -161,15 +161,32 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
     [church, member, userRole, announcements, services, attendanceRecords, resolvedLang]
   );
 
+  const churchRef = React.useRef(church);
+  const memberRef = React.useRef(member);
+  const reloadNotificationsRef = React.useRef(reloadNotifications);
+  churchRef.current = church;
+  memberRef.current = member;
+  reloadNotificationsRef.current = reloadNotifications;
+
   // Bidirectional real-time Firestore notifications listener (Web <-> Android parity)
+  const activeChurchId = church?.id || '';
+  const activeMemberDocId = member?.id || '';
+  const activeMemberCode = member?.memberId || '';
   useEffect(() => {
-    if (userRole === 'admin' || !member || !church?.id) return;
-    const unsub = subscribeToMemberNotifications(church.id, member, church, (fsNotifs) => {
-      syncNotificationReadStatesFromCloud(fsNotifs, church.id, member);
-      reloadNotifications();
-    });
+    if (userRole === 'admin' || !activeMemberDocId || !activeChurchId) return;
+    const unsub = subscribeToMemberNotifications(
+      activeChurchId,
+      memberRef.current,
+      churchRef.current,
+      (fsNotifs) => {
+        if (memberRef.current) {
+          syncNotificationReadStatesFromCloud(fsNotifs, activeChurchId, memberRef.current);
+        }
+        reloadNotificationsRef.current();
+      }
+    );
     return () => unsub();
-  }, [church, member, userRole, reloadNotifications]);
+  }, [activeChurchId, activeMemberDocId, activeMemberCode, userRole]);
 
   // Pull-to-refresh trigger
   const triggerRefresh = useCallback(async () => {

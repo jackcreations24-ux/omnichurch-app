@@ -91,6 +91,7 @@ export const DevModerationTab: React.FC<DevModerationTabProps> = ({
   // Live Firestore comment stream state
   const [liveCloudComments, setLiveCloudComments] = useState<AnnouncementComment[]>([]);
   const [liveCloudSettled, setLiveCloudSettled] = useState<boolean>(false);
+  const [commentsLimit, setCommentsLimit] = useState<number>(150);
   const [selectedChurchFilter, setSelectedChurchFilter] = useState<string>('ALL');
   const [commentSearchQuery, setCommentSearchQuery] = useState<string>('');
   const [showSuspectOnly, setShowSuspectOnly] = useState<boolean>(false);
@@ -164,12 +165,13 @@ export const DevModerationTab: React.FC<DevModerationTabProps> = ({
           setEditingCommentId((prevId) => (prevId && !remoteSet.has(prevId) ? null : prevId));
         }
       },
-      selectedChurchFilter === 'ALL' ? undefined : selectedChurchFilter
+      selectedChurchFilter === 'ALL' ? undefined : selectedChurchFilter,
+      commentsLimit
     );
     return () => {
       unsub();
     };
-  }, [selectedChurchFilter]);
+  }, [selectedChurchFilter, commentsLimit]);
 
   // Resolve church list, announcements, and services for metadata badges
   const churchesPool = useMemo<Church[]>(() => {
@@ -1477,6 +1479,17 @@ export const DevModerationTab: React.FC<DevModerationTabProps> = ({
                 </div>
               );
             })}
+            {liveCloudComments.length >= commentsLimit && commentsLimit < 500 && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCommentsLimit((prev) => Math.min(500, prev + 150))}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Chaje plis kòmantè ({liveCloudComments.length} / max 500)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

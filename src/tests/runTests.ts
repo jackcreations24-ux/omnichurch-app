@@ -5575,6 +5575,181 @@ IER-DUP01,Dezyèm Manm,50933334444,CH001
   });
 
   // -----------------------------------------------------------------
+  // SUITE 54: PLATFORM UPDATE SYSTEM AUDIT & SECURITY
+  // -----------------------------------------------------------------
+  console.log('\n--- SUITE 54: Platform Update System Audit & Security ---');
+
+  await runTest('isVersionNewer handles SemVer 2.0 core & prerelease tags and rejects malformed versions', async () => {
+    const { isVersionNewer } = await import('../services/appUpdateService');
+    assert(isVersionNewer('1.2.0', '1.1.0') === true, '1.2.0 > 1.1.0');
+    assert(isVersionNewer('v1.2.0+build.4', '1.1.9') === true, 'strips v prefix and build metadata');
+    assert(isVersionNewer('1.1.0', '1.1.0') === false, 'equal versions must return false');
+    assert(isVersionNewer('1.0.9', '1.1.0') === false, 'older version must return false');
+    assert(isVersionNewer('1.2.0', '1.2.0-rc.1') === true, 'stable release > prerelease rc');
+    assert(isVersionNewer('1.2.0-rc.1', '1.2.0') === false, 'prerelease rc < stable release');
+    assert(isVersionNewer('1.2.0-rc.1', '1.2.0-beta.2') === true, 'rc.1 > beta.2');
+    assert(isVersionNewer('1.2.0-beta.10', '1.2.0-beta.2') === true, 'numeric prerelease beta.10 > beta.2');
+    assert(isVersionNewer('invalid', '1.1.0') === false, 'rejects invalid latest version');
+    assert(isVersionNewer('1.2.0', 'bad') === false, 'rejects invalid current version');
+  });
+
+  await runTest('sanitizeHttpsDownloadUrl enforces HTTPS-only URLs with official fallback', async () => {
+    const { sanitizeHttpsDownloadUrl, OFFICIAL_UPDATE_DOWNLOAD_URL } = await import('../utils/safeExternalLink');
+    assert(
+      sanitizeHttpsDownloadUrl('https://cdn.omnichurch.download/v1.2.0/app.apk') ===
+        'https://cdn.omnichurch.download/v1.2.0/app.apk',
+      'accepts valid HTTPS URL'
+    );
+    assert(
+      sanitizeHttpsDownloadUrl('http://insecure.example.com/app.apk') === OFFICIAL_UPDATE_DOWNLOAD_URL,
+      'rejects HTTP URL and falls back to official HTTPS URL'
+    );
+    assert(
+      sanitizeHttpsDownloadUrl('javascript:alert(1)') === OFFICIAL_UPDATE_DOWNLOAD_URL,
+      'rejects javascript: URI'
+    );
+    assert(
+      sanitizeHttpsDownloadUrl('data:text/html,<script>alert(1)</script>') === OFFICIAL_UPDATE_DOWNLOAD_URL,
+      'rejects data: URI'
+    );
+    assert(
+      sanitizeHttpsDownloadUrl('not-a-url') === OFFICIAL_UPDATE_DOWNLOAD_URL,
+      'rejects malformed URL'
+    );
+    assert(
+      sanitizeHttpsDownloadUrl('') === OFFICIAL_UPDATE_DOWNLOAD_URL,
+      'falls back on empty URL'
+    );
+  });
+
+  await runTest('sanitizeAppUpdateConfig locks currentVersion to package.json, cleans legacy versions, and filters duplicate update broadcasts', async () => {
+    const { sanitizeAppUpdateConfig, isLegacyUpdateBroadcast } = await import('../utils/developerStorage');
+    const { APP_BASE_VERSION } = await import('../version');
+    const { OFFICIAL_UPDATE_DOWNLOAD_URL } = await import('../utils/safeExternalLink');
+
+    const cleanedLegacy = sanitizeAppUpdateConfig({
+      latestVersion: '2.5.0',
+      currentVersion: '2.4.0',
+      minRequiredVersion: '2.0.0',
+      isMandatory: true,
+      downloadUrl: 'http://bad.example.com',
+    });
+    assert(cleanedLegacy.latestVersion === APP_BASE_VERSION, 'legacy 2.5.0 resets to APP_BASE_VERSION');
+    assert(cleanedLegacy.currentVersion === APP_BASE_VERSION, 'currentVersion locked to APP_BASE_VERSION');
+    assert(cleanedLegacy.minRequiredVersion === APP_BASE_VERSION, 'legacy minRequired resets to APP_BASE_VERSION');
+    assert(cleanedLegacy.isMandatory === false, 'legacy reset clears mandatory flag');
+    assert(cleanedLegacy.downloadUrl === OFFICIAL_UPDATE_DOWNLOAD_URL, 'legacy sanitize enforces HTTPS fallback');
+
+    const cleanedCustom = sanitizeAppUpdateConfig({
+      latestVersion: ' 9.0.0 ',
+      currentVersion: '0.1.0',
+      downloadUrl: 'https://releases.omnichurch.download/9.0.0',
+      channel: 'invalid_channel',
+      targetPlatform: 'ios',
+    });
+    assert(cleanedCustom.latestVersion === '9.0.0', 'trims valid latestVersion');
+    assert(cleanedCustom.currentVersion === APP_BASE_VERSION, 'ignores spoofed currentVersion');
+    assert(cleanedCustom.downloadUrl === 'https://releases.omnichurch.download/9.0.0', 'preserves valid custom HTTPS URL');
+    assert(cleanedCustom.channel === 'stable', 'normalizes invalid channel to stable');
+    assert(cleanedCustom.targetPlatform === 'all', 'normalizes invalid targetPlatform to all');
+
+    assert(isLegacyUpdateBroadcast({ id: '1', title: 'X', message: 'Y', type: 'update', targetChurchId: 'ALL', createdAt: '', active: true, priority: 'normal' }) === true, 'filters type=update broadcast');
+    assert(isLegacyUpdateBroadcast({ id: '2', title: 'Mizajou Disponib (v1.2.0)', message: 'Y', type: 'info', targetChurchId: 'ALL', createdAt: '', active: true, priority: 'normal' }) === true, 'filters legacy Mizajou Disponib title');
+    assert(isLegacyUpdateBroadcast({ id: '3', title: 'Antretyen', message: 'Y', type: 'maintenance', targetChurchId: 'ALL', createdAt: '', active: true, priority: 'urgent' }) === false, 'preserves maintenance broadcast');
+  });
+
+  await runTest('doesUpdateTargetCurrentPlatform, optional cooldown dismissal, and mandatory session dismissal + persistent banner work accurately', async () => {
+    const {
+      doesUpdateTargetCurrentPlatform,
+      getAppVersionInfo,
+      evaluateUpdatePrompt,
+      dismissCurrentUpdate,
+      isUpdateBannerDismissed,
+      resetDismissedUpdate,
+    } = await import('../services/appUpdateService');
+    const { saveToStorage } = await import('../utils/storage');
+    const { DEFAULT_DEVELOPER_SETTINGS } = await import('../utils/developerStorage');
+
+    assert(doesUpdateTargetCurrentPlatform('all', 'web') === true, 'all matches web');
+    assert(doesUpdateTargetCurrentPlatform('android', 'android') === true, 'android matches android');
+    assert(doesUpdateTargetCurrentPlatform('android', 'desktop') === false, 'android does not match desktop');
+    assert(doesUpdateTargetCurrentPlatform('desktop', 'web') === false, 'desktop does not match web');
+
+    const prevWindow = (globalThis as any).window;
+    const prevSession = (globalThis as any).sessionStorage;
+    const sessionMap = new Map<string, string>();
+    (globalThis as any).window = globalThis;
+    (globalThis as any).sessionStorage = {
+      getItem: (k: string) => (sessionMap.has(k) ? sessionMap.get(k)! : null),
+      setItem: (k: string, v: string) => sessionMap.set(k, String(v)),
+      removeItem: (k: string) => sessionMap.delete(k),
+      clear: () => sessionMap.clear(),
+    };
+
+    try {
+      // 1. Optional update targeting android only
+      resetDismissedUpdate();
+      saveToStorage('omnichurch_developer_settings_v1', {
+        ...DEFAULT_DEVELOPER_SETTINGS,
+        appUpdate: {
+          ...DEFAULT_DEVELOPER_SETTINGS.appUpdate!,
+          enabled: true,
+          latestVersion: '9.9.9',
+          minRequiredVersion: '1.0.0',
+          isMandatory: false,
+          targetPlatform: 'android',
+          downloadUrl: 'https://releases.omnichurch.download/android',
+        },
+      });
+
+      assert(getAppVersionInfo('desktop').hasUpdate === false, 'desktop ignores android-only update');
+      assert(getAppVersionInfo('android').hasUpdate === true, 'android detects android-only update');
+      assert(getAppVersionInfo('android').downloadUrl === 'https://releases.omnichurch.download/android', 'returns custom validated HTTPS URL');
+
+      // 2. Dismissing optional update hides both modal AND banner
+      saveToStorage('omnichurch_developer_settings_v1', {
+        ...DEFAULT_DEVELOPER_SETTINGS,
+        appUpdate: {
+          ...DEFAULT_DEVELOPER_SETTINGS.appUpdate!,
+          enabled: true,
+          latestVersion: '9.9.9',
+          minRequiredVersion: '1.0.0',
+          isMandatory: false,
+          targetPlatform: 'all',
+        },
+      });
+      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).shouldPrompt === true, 'optional update prompts initially');
+      assert(isUpdateBannerDismissed('web') === false, 'optional banner visible initially');
+      dismissCurrentUpdate('9.9.9');
+      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).shouldPrompt === false, 'optional modal dismissed after close');
+      assert(isUpdateBannerDismissed('web') === true, 'optional banner hidden after close');
+
+      // 3. Mandatory update: modal can be dismissed for session, warning banner stays ALWAYS visible
+      resetDismissedUpdate();
+      saveToStorage('omnichurch_developer_settings_v1', {
+        ...DEFAULT_DEVELOPER_SETTINGS,
+        appUpdate: {
+          ...DEFAULT_DEVELOPER_SETTINGS.appUpdate!,
+          enabled: true,
+          latestVersion: '9.9.9',
+          minRequiredVersion: '9.9.9',
+          isMandatory: true,
+          targetPlatform: 'all',
+        },
+      });
+      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).reason === 'mandatory', 'mandatory update prompts on fresh session');
+      dismissCurrentUpdate('9.9.9');
+      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).shouldPrompt === false, 'mandatory modal closes for current session');
+      assert(isUpdateBannerDismissed('web') === false, 'mandatory warning banner remains visible after dismissing modal');
+      assert(evaluateUpdatePrompt({ overridePlatform: 'web', ignoreCooldown: true }).shouldPrompt === true, 'mandatory modal reopens on banner click');
+    } finally {
+      resetDismissedUpdate();
+      (globalThis as any).sessionStorage = prevSession;
+      (globalThis as any).window = prevWindow;
+    }
+  });
+
+  // -----------------------------------------------------------------
   // FINAL REPORT
   // -----------------------------------------------------------------
   console.log('\n======================================================');

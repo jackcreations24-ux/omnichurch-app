@@ -14,6 +14,7 @@ import { isServiceCurrentlyActive } from '../utils/permissions';
 import {
   isExcludedAdminRecipient,
   firestoreSetNotificationReadStateById,
+  firestoreBatchSetNotificationsReadState,
   firestoreSetAnnouncementNotificationReadState,
   firestoreSetServiceNotificationReadState,
   resolveTimestampIso,
@@ -450,6 +451,17 @@ export function markAllNotificationsAsRead(
   const updatedReadAt = { ...currentReadAt };
   const nowIso = new Date().toISOString();
 
+  const batchCloudIds: string[] = [];
+  const candidateMemberDocIds = member
+    ? Array.from(
+        new Set(
+          [member.id, member.memberId, (member as any).userId]
+            .filter(Boolean)
+            .map((v) => String(v).trim().replace(/[^a-zA-Z0-9_-]/g, '_'))
+        )
+      )
+    : [];
+
   notificationIds.forEach((id) => {
     const { aliases, cloudDocIds, announcementId, serviceId } = resolveNotificationAliases(
       id,
@@ -463,16 +475,24 @@ export function markAllNotificationsAsRead(
         updatedReadAt[alias] = nowIso;
       }
     });
-    cloudDocIds.forEach((docId) => {
-      firestoreSetNotificationReadStateById(docId, true).catch(() => {});
-    });
-    if (announcementId && member) {
-      firestoreSetAnnouncementNotificationReadState(churchId, announcementId, member, true).catch(() => {});
+    cloudDocIds.forEach((docId) => batchCloudIds.push(docId));
+    if (announcementId && candidateMemberDocIds.length > 0) {
+      const cleanTargetId = announcementId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      candidateMemberDocIds.forEach((docId) =>
+        batchCloudIds.push(`notif_announcement_${cleanTargetId}_${docId}`)
+      );
     }
-    if (serviceId && member) {
-      firestoreSetServiceNotificationReadState(churchId, serviceId, member, true).catch(() => {});
+    if (serviceId && candidateMemberDocIds.length > 0) {
+      const cleanTargetId = serviceId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      candidateMemberDocIds.forEach((docId) =>
+        batchCloudIds.push(`notif_service_${cleanTargetId}_${docId}`)
+      );
     }
   });
+
+  if (batchCloudIds.length > 0) {
+    firestoreBatchSetNotificationsReadState(batchCloudIds, true, churchId).catch(() => {});
+  }
 
   saveToStorage(readKey, Array.from(mergedSet));
   saveToStorage(readAtKey, updatedReadAt);

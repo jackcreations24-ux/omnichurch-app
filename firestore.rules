@@ -252,6 +252,52 @@ service cloud.firestore {
         && isDeaconMemberDocValid(churchId, currentUserProfile().memberId);
     }
 
+    function isActorMatchingId(targetUserId, churchId) {
+      return isSignedIn()
+        && targetUserId is string
+        && targetUserId.size() >= 1
+        && targetUserId.size() <= 128
+        && (
+          targetUserId == request.auth.uid
+          || (
+            hasUserProfile()
+            && ('churchId' in currentUserProfile())
+            && currentUserProfile().churchId == churchId
+            && ('memberId' in currentUserProfile())
+            && currentUserProfile().memberId is string
+            && currentUserProfile().memberId == targetUserId
+          )
+        );
+    }
+
+    function isAttendanceSelf(attData) {
+      return isSignedIn() && (
+        (('userId' in attData) && attData.userId is string && attData.userId == request.auth.uid)
+        || (
+          hasUserProfile()
+          && ('memberId' in currentUserProfile())
+          && currentUserProfile().memberId is string
+          && (
+            (('memberDbId' in attData) && attData.memberDbId is string && attData.memberDbId == currentUserProfile().memberId)
+            || (('memberId' in attData) && attData.memberId is string && attData.memberId == currentUserProfile().memberId)
+          )
+        )
+      );
+    }
+
+    function isSingleStepCounterDelta(key) {
+      return !(key in incoming())
+        || !(key in existing())
+        || incoming()[key] == existing()[key]
+        || (
+          (incoming()[key] is int || incoming()[key] is float)
+          && (existing()[key] is int || existing()[key] is float)
+          && incoming()[key] >= 0
+          && incoming()[key] <= existing()[key] + 1
+          && incoming()[key] >= existing()[key] - 1
+        );
+    }
+
     // =========================================================================
     // BRANCH 2: USERS & CHURCHES (OWNERSHIP ON CREATE + ADMIN VERIFICATION LOCK)
     // =========================================================================
@@ -535,19 +581,26 @@ service cloud.firestore {
         ]);
     }
 
-    // Collection: members (mandatory & immutable churchId; supports public QR verify, PIN login & Google link)
+    // Collection: members (mandatory & immutable churchId; PII restricted strictly to self, church staff/deacon/admin, or Super Dev)
     match /members/{memberId} {
-      allow get: if isValidId(memberId);
+      allow get: if isSignedIn()
+        && isValidId(memberId)
+        && (
+          isSuperDeveloper()
+          || isMemberSelf(resource.data)
+          || isChurchAdminOrDev(resource.data.churchId)
+          || isStaffOfChurch(resource.data.churchId)
+          || isDeaconOfChurch(resource.data.churchId)
+        );
 
-      // Query-prover-safe: signed-in users OR filtered tenant/member lookups (no regex in list)
       allow list: if isSignedIn()
-        || resource.data.churchId is string
-        || resource.data.memberId is string
-        || resource.data.barcodeToken is string
-        || resource.data.userId is string
-        || resource.data.phone is string
-        || resource.data.email is string
-        || resource.data.googleEmail is string;
+        && (
+          isSuperDeveloper()
+          || isMemberSelf(resource.data)
+          || isChurchAdminOrDev(resource.data.churchId)
+          || isStaffOfChurch(resource.data.churchId)
+          || isDeaconOfChurch(resource.data.churchId)
+        );
 
       allow create: if isValidId(memberId)
         && isValidMember(request.resource.data, memberId)
@@ -667,13 +720,15 @@ service cloud.firestore {
         && isOptionalCounter(data, 'attendanceCount');
     }
 
-    // Collection: services (immutable schedule & non-reopenable once permanently ended)
+    // Collection: services (immutable schedule & non-reopenable once permanently ended; authenticated reads only)
     match /services/{serviceId} {
-      allow get: if isValidId(serviceId);
+      allow get: if isSignedIn() && isValidId(serviceId);
 
-      // Query-prover-safe: signed-in users OR tenant-scoped churchId query
       allow list: if isSignedIn()
-        || resource.data.churchId is string;
+        && (
+          isSuperDeveloper()
+          || resource.data.churchId is string
+        );
 
       allow create: if isValidId(serviceId)
         && isValidService(incoming(), serviceId)
@@ -795,18 +850,45 @@ service cloud.firestore {
         ]);
     }
 
-    // Collection: attendances (immutable audit log; strictly requires an open, non-ended service)
+    // Collection: attendances (immutable audit log; authenticated, owner/staff-scoped reads & open-service writes)
     match /attendances/{attendanceId} {
-      allow get: if isValidId(attendanceId);
+      allow get: if isSignedIn()
+        && isValidId(attendanceId)
+        && (
+          isSuperDeveloper()
+          || isChurchAdminOrDev(resource.data.churchId)
+          || isStaffOfChurch(resource.data.churchId)
+          || isDeaconOfChurch(resource.data.churchId)
+          || isAttendanceSelf(resource.data)
+          || (
+            ('homeChurchId' in resource.data)
+            && resource.data.homeChurchId is string
+            && isChurchAdminOrDev(resource.data.homeChurchId)
+          )
+          || (
+            ('memberDbId' in resource.data)
+            && isValidId(resource.data.memberDbId)
+            && exists(/databases/$(database)/documents/members/$(resource.data.memberDbId))
+            && isMemberSelf(get(/databases/$(database)/documents/members/$(resource.data.memberDbId)).data)
+          )
+        );
 
-      // Query-prover-safe: signed-in users OR filtered church/member/service queries
       allow list: if isSignedIn()
-        || resource.data.churchId is string
-        || resource.data.memberDbId is string
-        || resource.data.memberId is string
-        || resource.data.serviceId is string;
+        && (
+          isSuperDeveloper()
+          || isChurchAdminOrDev(resource.data.churchId)
+          || isStaffOfChurch(resource.data.churchId)
+          || isDeaconOfChurch(resource.data.churchId)
+          || isAttendanceSelf(resource.data)
+          || (
+            ('homeChurchId' in resource.data)
+            && resource.data.homeChurchId is string
+            && isChurchAdminOrDev(resource.data.homeChurchId)
+          )
+        );
 
-      allow create: if isValidId(attendanceId)
+      allow create: if isSignedIn()
+        && isValidId(attendanceId)
         && isValidAttendance(incoming(), attendanceId)
         && churchExists(incoming().churchId)
         && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
@@ -830,6 +912,7 @@ service cloud.firestore {
           )
           || (
             !('recordedByUid' in incoming())
+            && isStaffOfChurch(incoming().churchId)
             && (!('homeChurchId' in incoming()) || incoming().homeChurchId == null || incoming().homeChurchId == incoming().churchId)
             && (
               !('memberDbId' in incoming())
@@ -852,12 +935,17 @@ service cloud.firestore {
             && isValidId(incoming().memberDbId)
             && exists(/databases/$(database)/documents/members/$(incoming().memberDbId))
             && get(/databases/$(database)/documents/members/$(incoming().memberDbId)).data.churchId == incoming().homeChurchId
+            && (
+              isStaffOfChurch(incoming().churchId)
+              || isMemberSelf(get(/databases/$(database)/documents/members/$(incoming().memberDbId)).data)
+            )
           )
         );
 
       allow update: if false;
 
-      allow delete: if isValidId(attendanceId)
+      allow delete: if isSignedIn()
+        && isValidId(attendanceId)
         && isChurchAdminOrDev(existing().churchId);
     }
 
@@ -957,15 +1045,18 @@ service cloud.firestore {
         && data.isRead is bool;
     }
 
-    // Collection: announcements
+    // Collection: announcements (authenticated reads; counter updates strictly bounded to +/-1 per write)
     match /announcements/{announcementId} {
-      allow get: if isValidId(announcementId);
+      allow get: if isSignedIn() && isValidId(announcementId);
 
-      // Query-prover-safe: signed-in users OR tenant-scoped churchId query
       allow list: if isSignedIn()
-        || resource.data.churchId is string;
+        && (
+          isSuperDeveloper()
+          || resource.data.churchId is string
+        );
 
-      allow create: if isValidId(announcementId)
+      allow create: if isSignedIn()
+        && isValidId(announcementId)
         && isValidAnnouncement(incoming())
         && incoming().keys().hasOnly(announcementAllowedKeys())
         && churchExists(incoming().churchId)
@@ -979,7 +1070,8 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isValidId(announcementId)
+      allow update: if isSignedIn()
+        && isValidId(announcementId)
         && isValidAnnouncement(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(announcementAllowedKeys())
         && incoming().churchId == existing().churchId
@@ -992,10 +1084,15 @@ service cloud.firestore {
             && existing().authorId == request.auth.uid
             && incoming().authorId == existing().authorId
           )
-          || incoming().diff(existing()).affectedKeys().hasOnly(['reactionsCount', 'commentsCount', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactionsCount', 'commentsCount', 'updatedAt'])
+            && isSingleStepCounterDelta('reactionsCount')
+            && isSingleStepCounterDelta('commentsCount')
+          )
         );
 
-      allow delete: if isValidId(announcementId)
+      allow delete: if isSignedIn()
+        && isValidId(announcementId)
         && (
           isChurchAdminOrDev(existing().churchId)
           || (
@@ -1007,90 +1104,117 @@ service cloud.firestore {
         );
     }
 
-    // Collection: announcement_comments
+    // Collection: announcement_comments (authenticated & owner-verified writes)
     match /announcement_comments/{commentId} {
-      allow get: if isValidId(commentId);
+      allow get: if isSignedIn() && isValidId(commentId);
 
-      // Query-prover-safe: signed-in users OR filtered church/target queries
       allow list: if isSignedIn()
-        || resource.data.churchId is string
-        || resource.data.targetId is string
-        || resource.data.announcementId is string;
+        && (
+          isSuperDeveloper()
+          || isChurchAdminOrDev(resource.data.churchId)
+          || isActorMatchingId(resource.data.userId, resource.data.churchId)
+          || (
+            hasUserProfile()
+            && ('churchId' in currentUserProfile())
+            && currentUserProfile().churchId == resource.data.churchId
+          )
+        );
 
-      allow create: if isValidId(commentId)
+      allow create: if isSignedIn()
+        && isValidId(commentId)
         && isValidComment(incoming())
         && incoming().keys().hasOnly(commentAllowedKeys())
-        && churchExists(incoming().churchId);
+        && churchExists(incoming().churchId)
+        && isActorMatchingId(incoming().userId, incoming().churchId);
 
-      allow update: if isValidId(commentId)
+      allow update: if isSignedIn()
+        && isValidId(commentId)
         && isValidComment(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(commentAllowedKeys())
         && incoming().churchId == existing().churchId
         && (
           isChurchAdminOrDev(existing().churchId)
           || (
-            isSignedIn()
-            && ('userId' in existing())
-            && existing().userId == request.auth.uid
+            ('userId' in existing())
+            && isActorMatchingId(existing().userId, existing().churchId)
             && ('userId' in incoming())
             && incoming().userId == existing().userId
             && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'text'])
           )
         );
 
-      allow delete: if isValidId(commentId)
+      allow delete: if isSignedIn()
+        && isValidId(commentId)
         && (
           isChurchAdminOrDev(existing().churchId)
-          || (isSignedIn() && ('userId' in existing()) && existing().userId == request.auth.uid)
+          || (
+            ('userId' in existing())
+            && isActorMatchingId(existing().userId, existing().churchId)
+          )
         );
     }
 
-    // Collection: announcement_reactions
+    // Collection: announcement_reactions (authenticated & strictly owner-scoped mutations)
     match /announcement_reactions/{reactionId} {
-      allow get: if isValidId(reactionId);
+      allow get: if isSignedIn() && isValidId(reactionId);
 
-      // Query-prover-safe: signed-in users OR filtered church/target queries
       allow list: if isSignedIn()
-        || resource.data.churchId is string
-        || resource.data.targetId is string
-        || resource.data.announcementId is string;
+        && (
+          isSuperDeveloper()
+          || isChurchAdminOrDev(resource.data.churchId)
+          || isActorMatchingId(resource.data.userId, resource.data.churchId)
+          || (
+            hasUserProfile()
+            && ('churchId' in currentUserProfile())
+            && currentUserProfile().churchId == resource.data.churchId
+          )
+        );
 
-      allow create: if isValidId(reactionId)
+      allow create: if isSignedIn()
+        && isValidId(reactionId)
         && isValidReaction(incoming())
         && incoming().keys().hasOnly(reactionAllowedKeys())
-        && churchExists(incoming().churchId);
+        && churchExists(incoming().churchId)
+        && isActorMatchingId(incoming().userId, incoming().churchId);
 
-      allow update: if isValidId(reactionId)
+      allow update: if isSignedIn()
+        && isValidId(reactionId)
         && isValidReaction(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'reactionType', 'reaction', 'userName', 'createdAt', 'updatedAt'
         ])
         && incoming().churchId == existing().churchId
-        && incoming().userId == existing().userId;
-
-      allow delete: if isValidId(reactionId)
+        && incoming().userId == existing().userId
         && (
           isChurchAdminOrDev(existing().churchId)
-          || (isSignedIn() && existing().userId == request.auth.uid)
-          || (
-            ('targetId' in existing())
-            && existing().targetId is string
-            && existing().userId is string
-            && reactionId == (existing().targetId + '_' + existing().userId)
-          )
+          || isActorMatchingId(existing().userId, existing().churchId)
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(reactionId)
+        && (
+          isChurchAdminOrDev(existing().churchId)
+          || isActorMatchingId(existing().userId, existing().churchId)
         );
     }
 
-    // Collection: notifications
+    // Collection: notifications (strictly recipient-only or church admin reads & updates)
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId);
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && (
+          isChurchAdminOrDev(resource.data.churchId)
+          || isActorMatchingId(resource.data.userId, resource.data.churchId)
+        );
 
-      // Query-prover-safe: signed-in users OR filtered church/user queries
       allow list: if isSignedIn()
-        || resource.data.churchId is string
-        || resource.data.userId is string;
+        && (
+          isChurchAdminOrDev(resource.data.churchId)
+          || isActorMatchingId(resource.data.userId, resource.data.churchId)
+        );
 
-      allow create: if isValidId(notificationId)
+      allow create: if isSignedIn()
+        && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().keys().hasOnly(notificationAllowedKeys())
         && churchExists(incoming().churchId)
@@ -1102,20 +1226,25 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isValidId(notificationId)
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(notificationAllowedKeys())
         && incoming().userId == existing().userId
         && incoming().churchId == existing().churchId
         && (
           isChurchAdminOrDev(existing().churchId)
-          || incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'read', 'updatedAt'])
+          || (
+            isActorMatchingId(existing().userId, existing().churchId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'read', 'updatedAt'])
+          )
         );
 
-      allow delete: if isValidId(notificationId)
+      allow delete: if isSignedIn()
+        && isValidId(notificationId)
         && (
           isChurchAdminOrDev(existing().churchId)
-          || (isSignedIn() && ('userId' in existing()) && existing().userId == request.auth.uid)
+          || isActorMatchingId(existing().userId, existing().churchId)
         );
     }
 

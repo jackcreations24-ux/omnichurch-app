@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Language } from '../types';
 import {
   getSavedActiveChurchId,
@@ -10,9 +11,17 @@ import {
 import {
   getDeveloperSettings,
   DEFAULT_DEVELOPER_APP_UPDATE_CONFIG,
+  sanitizeAppUpdateConfig,
 } from '../utils/developerStorage';
 import { APP_BASE_VERSION } from '../version';
-import { openExternalUrlSafely } from '../utils/safeExternalLink';
+import {
+  OFFICIAL_UPDATE_DOWNLOAD_URL,
+  sanitizeHttpsDownloadUrl,
+  openExternalUrlSafely,
+} from '../utils/safeExternalLink';
+
+export type AppPlatform = 'android' | 'desktop' | 'web';
+export type TargetPlatform = 'all' | AppPlatform;
 
 export interface AppVersionInfo {
   currentVersion: string;
@@ -25,18 +34,20 @@ export interface AppVersionInfo {
   importantNotice: Record<Language, string>;
   isMandatory?: boolean;
   channel?: string;
+  targetPlatform?: TargetPlatform;
 }
+
+export { OFFICIAL_UPDATE_DOWNLOAD_URL, sanitizeHttpsDownloadUrl };
 
 export const CURRENT_APP_VERSION = APP_BASE_VERSION;
 export const LATEST_APP_VERSION = APP_BASE_VERSION;
-export const OFFICIAL_UPDATE_DOWNLOAD_URL = 'https://omnichurch.download';
 
-export const USER_INSTALLED_VERSION_KEY = 'omnichurch_installed_client_version_v1';
 export const UPDATE_DISMISSED_RECORD_KEY = 'omnichurch_update_dismissed_record_v2';
 export const UPDATE_PROMPTED_SESSION_KEY = 'omnichurch_update_prompted_session_v1';
+export const UPDATE_MANDATORY_DISMISSED_SESSION_KEY = 'omnichurch_update_mandatory_dismissed_session_v1';
 export const SESSION_BACKUP_STORAGE_KEY = 'omnichurch_session_preservation_backup_v1';
 
-// Cooldown between non-mandatory update prompts: 3 days (WhatsApp standard frequency cap)
+// Cooldown between non-mandatory update prompts: 3 days
 export const DISMISSAL_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
 
 export interface SessionBackupData {
@@ -57,6 +68,7 @@ export interface UpdatePromptDecision {
   reason:
     | 'no_update'
     | 'already_latest'
+    | 'platform_mismatch'
     | 'dismissed_in_cooldown'
     | 'already_prompted_this_session'
     | 'mandatory'
@@ -65,42 +77,50 @@ export interface UpdatePromptDecision {
 }
 
 /**
- * Returns the client version installed on this specific user's device.
- * Defaults to the built-in current release version ('2.5.0').
+ * Detects the active runtime platform using existing Capacitor / Electron signals.
  */
-export function getUserInstalledVersion(): string {
+export function detectCurrentPlatform(): AppPlatform {
   try {
-    const saved = localStorage.getItem(USER_INSTALLED_VERSION_KEY);
-    if (saved && saved.trim()) {
-      const clean = saved.trim();
-      // Auto-migrate legacy 2.x versions to clean 1.0.0 baseline
-      if (clean === '2.5.0' || clean === '2.4.0' || clean === '2.0.0') {
-        localStorage.setItem(USER_INSTALLED_VERSION_KEY, APP_BASE_VERSION);
-        return APP_BASE_VERSION;
-      }
-      return clean;
+    if (typeof Capacitor?.isNativePlatform === 'function' && Capacitor.isNativePlatform()) {
+      return 'android';
     }
-  } catch (err) {
-    // fallback
+  } catch {
+    // Fallback to user-agent detection in non-browser runtimes
   }
-  return CURRENT_APP_VERSION;
+
+  if (typeof window !== 'undefined') {
+    const win = window as any;
+    if (win.Capacitor?.isNativePlatform?.()) {
+      return 'android';
+    }
+    if (win.process?.versions?.electron) {
+      return 'desktop';
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string') {
+    if (/electron\//i.test(navigator.userAgent)) {
+      return 'desktop';
+    }
+  }
+
+  return 'web';
 }
 
 /**
- * Sets the user's installed version (e.g. after updating or testing).
+ * Checks whether an update targeting `targetPlatform` applies to `currentPlatform`.
  */
-export function setUserInstalledVersion(version: string): void {
-  try {
-    localStorage.setItem(USER_INSTALLED_VERSION_KEY, version.trim());
-    notifyAppUpdateChanged();
-  } catch (err) {
-    console.error('Error setting user installed version', err);
-  }
+export function doesUpdateTargetCurrentPlatform(
+  targetPlatform?: TargetPlatform,
+  currentPlatform?: AppPlatform
+): boolean {
+  if (!targetPlatform || targetPlatform === 'all') return true;
+  const active = currentPlatform ?? detectCurrentPlatform();
+  return targetPlatform === active;
 }
 
 /**
- * Global update event bus so that when an update is detected or modified,
- * the entire system is aware in real-time.
+ * Global update event bus so update changes propagate in real time.
  */
 type UpdateListener = (info: AppVersionInfo) => void;
 const updateListeners: Set<UpdateListener> = new Set();
@@ -135,197 +155,275 @@ export function notifyAppUpdateChanged(): void {
 }
 
 /**
- * Returns complete release details and checks if latestVersion > clientVersion.
- * Note: If the user's client is already at or above latestVersion, hasUpdate is FALSE.
+ * Returns complete release details strictly compared against the build version (`package.json`).
+ * Filters by `targetPlatform` and validates `downloadUrl` as HTTPS.
  */
-export function getAppVersionInfo(): AppVersionInfo {
-  let devConfig = DEFAULT_DEVELOPER_APP_UPDATE_CONFIG;
+export function getAppVersionInfo(overridePlatform?: AppPlatform): AppVersionInfo {
+  let rawDevConfig = DEFAULT_DEVELOPER_APP_UPDATE_CONFIG;
   try {
     const devSettings = getDeveloperSettings();
     if (devSettings && devSettings.appUpdate) {
-      devConfig = devSettings.appUpdate;
+      rawDevConfig = devSettings.appUpdate;
     }
-  } catch (err) {
-    // fallback
+  } catch {
+    // Fallback to default config
   }
 
-  const latestVersion = (devConfig.latestVersion || LATEST_APP_VERSION).trim();
-  const rawMinReq = (devConfig.minRequiredVersion || APP_BASE_VERSION).trim();
-  const minRequiredVersion = rawMinReq === '2.0.0' ? APP_BASE_VERSION : rawMinReq;
-  
-  // Real client installed version
-  const currentVersion = getUserInstalledVersion();
+  const devConfig = sanitizeAppUpdateConfig(rawDevConfig);
+  const currentVersion = APP_BASE_VERSION;
+  const latestVersion = devConfig.latestVersion;
+  const minRequiredVersion = devConfig.minRequiredVersion || APP_BASE_VERSION;
+  const targetPlatform: TargetPlatform = devConfig.targetPlatform || 'all';
+  const matchesPlatform = doesUpdateTargetCurrentPlatform(targetPlatform, overridePlatform);
 
   const isEnabled = devConfig.enabled !== false;
-  // Strict SemVer comparison: hasUpdate is true ONLY if latestVersion > currentVersion
-  const hasUpdate = isEnabled && isVersionNewer(latestVersion, currentVersion);
-
-  // Mandatory if configured by developer OR if currentVersion is below minRequiredVersion (WhatsApp obsolete APK rule)
+  const hasUpdate = isEnabled && matchesPlatform && isVersionNewer(latestVersion, currentVersion);
   const isMandatory =
-    Boolean(devConfig.isMandatory) ||
-    isVersionNewer(minRequiredVersion, currentVersion);
+    hasUpdate &&
+    (Boolean(devConfig.isMandatory) || isVersionNewer(minRequiredVersion, currentVersion));
 
   return {
     currentVersion,
     latestVersion,
     minRequiredVersion,
-    downloadUrl: devConfig.downloadUrl || OFFICIAL_UPDATE_DOWNLOAD_URL,
+    downloadUrl: sanitizeHttpsDownloadUrl(devConfig.downloadUrl),
     hasUpdate,
-    releaseDate: devConfig.releaseDate || '2026-09-12',
+    releaseDate: devConfig.releaseDate || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.releaseDate,
     highlights: devConfig.highlights || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.highlights,
-    importantNotice: devConfig.importantNotice || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.importantNotice,
+    importantNotice:
+      devConfig.importantNotice || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.importantNotice,
     isMandatory,
     channel: devConfig.channel || 'stable',
+    targetPlatform,
+  };
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+function parseSemver(raw: string): ParsedSemver | null {
+  const cleaned = raw.trim().replace(/^[vV]/, '').split('+')[0];
+  if (!cleaned) return null;
+  const dashIdx = cleaned.indexOf('-');
+  const corePart = dashIdx === -1 ? cleaned : cleaned.slice(0, dashIdx);
+  const prePart = dashIdx === -1 ? '' : cleaned.slice(dashIdx + 1);
+
+  const coreSegments = corePart.split('.');
+  if (coreSegments.length === 0 || coreSegments.length > 3) return null;
+
+  const nums = [0, 0, 0];
+  for (let i = 0; i < coreSegments.length; i += 1) {
+    if (!/^\d+$/.test(coreSegments[i])) return null;
+    nums[i] = parseInt(coreSegments[i], 10);
+  }
+
+  const prerelease = prePart
+    ? prePart
+        .split('.')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  return {
+    major: nums[0],
+    minor: nums[1],
+    patch: nums[2],
+    prerelease,
   };
 }
 
 /**
- * Compare two semver-like strings (e.g. "2.5.0" vs "2.4.0")
+ * SemVer 2.0 comparison including prerelease identifiers (e.g. 1.2.0 > 1.2.0-rc.1 > 1.2.0-beta.2).
+ * Returns true strictly when `latest` > `current`.
  */
 export function isVersionNewer(latest: string, current: string): boolean {
   if (!latest || !current) return false;
-  const parse = (v: string) =>
-    v
-      .replace(/^[vV]/, '')
-      .split('.')
-      .map((part) => {
-        const n = parseInt(part, 10);
-        return isNaN(n) ? 0 : n;
-      });
+  const l = parseSemver(latest);
+  const c = parseSemver(current);
+  if (!l || !c) return false;
 
-  const [lMaj = 0, lMin = 0, lPatch = 0] = parse(latest);
-  const [cMaj = 0, cMin = 0, cPatch = 0] = parse(current);
+  if (l.major !== c.major) return l.major > c.major;
+  if (l.minor !== c.minor) return l.minor > c.minor;
+  if (l.patch !== c.patch) return l.patch > c.patch;
 
-  if (lMaj > cMaj) return true;
-  if (lMaj < cMaj) return false;
-  if (lMin > cMin) return true;
-  if (lMin < cMin) return false;
-  return lPatch > cPatch;
+  // Same core version: stable release (no prerelease) is newer than any prerelease
+  if (l.prerelease.length === 0 && c.prerelease.length > 0) return true;
+  if (l.prerelease.length > 0 && c.prerelease.length === 0) return false;
+  if (l.prerelease.length === 0 && c.prerelease.length === 0) return false;
+
+  const maxLen = Math.max(l.prerelease.length, c.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const a = l.prerelease[i];
+    const b = c.prerelease[i];
+    if (a === undefined) return false;
+    if (b === undefined) return true;
+    if (a === b) continue;
+
+    const aNum = /^\d+$/.test(a);
+    const bNum = /^\d+$/.test(b);
+    if (aNum && bNum) {
+      return parseInt(a, 10) > parseInt(b, 10);
+    }
+    if (aNum && !bNum) return false;
+    if (!aNum && bNum) return true;
+    return a.localeCompare(b) > 0;
+  }
+
+  return false;
 }
 
 /**
- * Evaluates whether an update modal should be shown to the user.
- * WhatsApp & Top-tier Company Rules:
- * 1. If user is already on latestVersion or higher -> NEVER prompt (reason: 'already_latest').
- * 2. If update is mandatory -> ALWAYS prompt (reason: 'mandatory').
- * 3. If user already dismissed it within the cooldown period (3 days) -> DO NOT prompt (reason: 'dismissed_in_cooldown').
- * 4. If user was already prompted during this session -> DO NOT prompt again (reason: 'already_prompted_this_session').
+ * Evaluates whether the update modal should open automatically.
+ * Mandatory updates ignore the 3-day cooldown, but can be dismissed for the current session
+ * with a warning while keeping the top warning banner visible.
  */
-export function evaluateUpdatePrompt(options?: { ignoreCooldown?: boolean }): UpdatePromptDecision {
-  const info = getAppVersionInfo();
+export function evaluateUpdatePrompt(options?: {
+  ignoreCooldown?: boolean;
+  overridePlatform?: AppPlatform;
+}): UpdatePromptDecision {
+  const info = getAppVersionInfo(options?.overridePlatform);
 
   if (!info.hasUpdate) {
     return { shouldPrompt: false, reason: 'already_latest', info };
-  }
-
-  if (info.isMandatory) {
-    return { shouldPrompt: true, reason: 'mandatory', info };
   }
 
   if (options?.ignoreCooldown) {
     return { shouldPrompt: true, reason: 'prompt_allowed', info };
   }
 
-  // Session-level frequency cap
+  if (info.isMandatory) {
+    try {
+      const dismissedMandatoryVer = sessionStorage.getItem(UPDATE_MANDATORY_DISMISSED_SESSION_KEY);
+      if (dismissedMandatoryVer === info.latestVersion) {
+        return { shouldPrompt: false, reason: 'already_prompted_this_session', info };
+      }
+    } catch {
+      // ignore storage access issues
+    }
+    return { shouldPrompt: true, reason: 'mandatory', info };
+  }
+
   try {
     const promptedThisSession = sessionStorage.getItem(UPDATE_PROMPTED_SESSION_KEY);
-    if (promptedThisSession === 'true') {
+    if (promptedThisSession === info.latestVersion) {
       return { shouldPrompt: false, reason: 'already_prompted_this_session', info };
     }
-  } catch (e) {
+  } catch {
     // ignore
   }
 
-  // Cooldown check
-  try {
-    const raw = localStorage.getItem(UPDATE_DISMISSED_RECORD_KEY);
-    if (raw) {
-      const record: UpdateDismissalRecord = JSON.parse(raw);
-      if (record && record.version === info.latestVersion) {
-        const elapsed = Date.now() - (Number(record.dismissedAt) || 0);
-        if (elapsed < DISMISSAL_COOLDOWN_MS) {
-          return { shouldPrompt: false, reason: 'dismissed_in_cooldown', info };
-        }
-      }
-    }
-  } catch (e) {
-    // ignore
+  if (isVersionDismissedInCooldown(info.latestVersion)) {
+    return { shouldPrompt: false, reason: 'dismissed_in_cooldown', info };
   }
 
   return { shouldPrompt: true, reason: 'prompt_allowed', info };
 }
 
+function isVersionDismissedInCooldown(version: string): boolean {
+  try {
+    const raw = localStorage.getItem(UPDATE_DISMISSED_RECORD_KEY);
+    if (!raw) return false;
+    const record: UpdateDismissalRecord = JSON.parse(raw);
+    if (record && record.version === version) {
+      const elapsed = Date.now() - (Number(record.dismissedAt) || 0);
+      return elapsed < DISMISSAL_COOLDOWN_MS;
+    }
+  } catch {
+    // ignore malformed record
+  }
+  return false;
+}
+
 /**
- * Determines if update alert modal should open
+ * Determines if the update modal should open automatically.
  */
-export function shouldPromptUpdateModal(options?: { ignoreCooldown?: boolean }): boolean {
+export function shouldPromptUpdateModal(options?: {
+  ignoreCooldown?: boolean;
+  overridePlatform?: AppPlatform;
+}): boolean {
   return evaluateUpdatePrompt(options).shouldPrompt;
 }
 
 /**
- * Check if the user has dismissed this update within the cooldown period
+ * Returns true if the top update banner should be hidden.
+ * Mandatory updates NEVER hide their compact warning banner.
  */
-export function isUpdateDismissed(): boolean {
-  const decision = evaluateUpdatePrompt();
-  return decision.reason === 'dismissed_in_cooldown' || decision.reason === 'already_prompted_this_session';
+export function isUpdateBannerDismissed(overridePlatform?: AppPlatform): boolean {
+  const info = getAppVersionInfo(overridePlatform);
+  if (!info.hasUpdate) return true;
+  if (info.isMandatory) return false;
+  return isVersionDismissedInCooldown(info.latestVersion);
 }
 
 /**
- * Record that the modal was prompted during this active browser session
+ * Check if the user has dismissed the current non-mandatory update.
  */
-export function recordUpdatePromptedThisSession(): void {
+export function isUpdateDismissed(): boolean {
+  const decision = evaluateUpdatePrompt();
+  return (
+    decision.reason === 'dismissed_in_cooldown' ||
+    decision.reason === 'already_prompted_this_session'
+  );
+}
+
+/**
+ * Record that the modal was prompted during this active browser session.
+ */
+export function recordUpdatePromptedThisSession(version?: string): void {
   try {
-    sessionStorage.setItem(UPDATE_PROMPTED_SESSION_KEY, 'true');
-  } catch (e) {
+    const ver = version || getAppVersionInfo().latestVersion;
+    sessionStorage.setItem(UPDATE_PROMPTED_SESSION_KEY, ver);
+  } catch {
     // ignore
   }
 }
 
 /**
- * Dismiss the current update notification (user clicked close / later)
- * Starts the 3-day cooldown timer for this version so they are not disturbed.
+ * Dismiss the current update alert:
+ * - For non-mandatory updates: starts the 3-day cooldown (hides modal and banner).
+ * - For mandatory updates: remembers dismissal for the current session only (modal closes,
+ *   while the warning banner remains visible).
  */
 export function dismissCurrentUpdate(version?: string): void {
   try {
     const info = getAppVersionInfo();
     const versionToDismiss = version || info.latestVersion;
+
+    if (info.isMandatory) {
+      sessionStorage.setItem(UPDATE_MANDATORY_DISMISSED_SESSION_KEY, versionToDismiss);
+      return;
+    }
+
     const record: UpdateDismissalRecord = {
       version: versionToDismiss,
       dismissedAt: Date.now(),
     };
     localStorage.setItem(UPDATE_DISMISSED_RECORD_KEY, JSON.stringify(record));
-    sessionStorage.setItem(UPDATE_PROMPTED_SESSION_KEY, 'true');
+    sessionStorage.setItem(UPDATE_PROMPTED_SESSION_KEY, versionToDismiss);
   } catch (err) {
     console.error('Error dismissing update', err);
   }
 }
 
 /**
- * Reset dismissed flag so modal can be shown again if requested by developer
+ * Reset dismissed flags so users see the notification again on next check.
  */
 export function resetDismissedUpdate(): void {
   try {
     localStorage.removeItem(UPDATE_DISMISSED_RECORD_KEY);
     sessionStorage.removeItem(UPDATE_PROMPTED_SESSION_KEY);
+    sessionStorage.removeItem(UPDATE_MANDATORY_DISMISSED_SESSION_KEY);
   } catch (err) {
     console.error('Error resetting update dismissal', err);
   }
 }
 
 /**
- * Marks the client as successfully updated to the new version
- */
-export function markAppAsUpdated(newVersion?: string): void {
-  const version = newVersion || getAppVersionInfo().latestVersion;
-  setUserInstalledVersion(version);
-  resetDismissedUpdate();
-  notifyAppUpdateChanged();
-}
-
-/**
- * Securely preserve the user session before updating or redirecting to download.
- * Ensures activeChurchId, activeRole, activeMemberId, and language are persistently
- * stored in multiple redundant storages so the user NEVER loses their session.
+ * Preserve active user session state before opening an external download URL.
  */
 export function preserveSessionBeforeUpdate(): SessionBackupData {
   const sessionData: SessionBackupData = {
@@ -338,18 +436,17 @@ export function preserveSessionBeforeUpdate(): SessionBackupData {
 
   saveToStorage(SESSION_BACKUP_STORAGE_KEY, sessionData);
 
-  // Extra safety in sessionStorage as fallback
   try {
     sessionStorage.setItem(SESSION_BACKUP_STORAGE_KEY, JSON.stringify(sessionData));
-  } catch (e) {
-    // Ignore if disabled
+  } catch {
+    // Ignore if storage is disabled
   }
 
   return sessionData;
 }
 
 /**
- * Verify and restore session integrity if needed after an update or reload
+ * Restore session keys from backup if missing after an update or reload.
  */
 export function verifyAndRestoreSessionIntegrity(): void {
   const backup = loadFromStorage<SessionBackupData | null>(SESSION_BACKUP_STORAGE_KEY, null);
@@ -372,13 +469,13 @@ export function verifyAndRestoreSessionIntegrity(): void {
 }
 
 /**
- * Safely trigger update download:
- * 1. Backs up session state so the user NEVER loses their session.
- * 2. Opens https://omnichurch.download in a new tab.
+ * Safely trigger update download using the validated HTTPS URL.
  */
-export function executeAppUpdateDownload(): void {
+export function executeAppUpdateDownload(customUrl?: string): string {
   preserveSessionBeforeUpdate();
+  const safeUrl = sanitizeHttpsDownloadUrl(customUrl ?? getAppVersionInfo().downloadUrl);
   if (typeof window !== 'undefined') {
-    openExternalUrlSafely(OFFICIAL_UPDATE_DOWNLOAD_URL);
+    openExternalUrlSafely(safeUrl);
   }
+  return safeUrl;
 }
