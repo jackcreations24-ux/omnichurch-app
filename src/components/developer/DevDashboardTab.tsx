@@ -5,6 +5,7 @@ import {
   Language,
 } from '../../types';
 import { APP_BASE_VERSION } from '../../version';
+import { getAppVersionInfo } from '../../services/appUpdateService';
 import { OmniChurchLogo } from '../common/OmniChurchLogo';
 import {
   Cpu,
@@ -443,7 +444,7 @@ export const DevDashboardTab: React.FC<DevDashboardTabProps> = ({
                 Anons & Vèsyon Mizajou
               </div>
               <p className="text-[11px] text-slate-400 mt-1 leading-snug">
-                Jere vèsyon v{settings.appUpdate?.latestVersion || APP_BASE_VERSION}, nòt piblikasyon ak lyen sit telechajman an.
+                Estati GitHub Releases (v{getAppVersionInfo().latestVersion}) — senkronizasyon otomatik, lekti sèlman.
               </p>
             </div>
           </button>

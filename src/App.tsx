@@ -160,7 +160,10 @@ import {
   isUpdateBannerDismissed,
   verifyAndRestoreSessionIntegrity,
   preserveSessionBeforeUpdate,
-  notifyAppUpdateChanged,
+  detectCurrentPlatform,
+  syncLatestGitHubRelease,
+  shouldShowWebUpdateToast,
+  markWebUpdateToastShown,
 } from "./services/appUpdateService";
 import { MemberHome } from "./components/member/MemberHome";
 import { MemberServices } from "./components/member/MemberServices";
@@ -463,6 +466,7 @@ export function App() {
       window.removeEventListener("hashchange", handleUrlChange);
     };
   }, []);
+  const isWebPlatform = reactExports.useMemo(() => detectCurrentPlatform() === "web", []);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = reactExports.useState(() => {
     return shouldPromptUpdateModal();
   });
@@ -478,21 +482,53 @@ export function App() {
       broadcasts: Array.isArray(initial.broadcasts) ? initial.broadcasts : [],
     };
   });
+  const notifyWebToastIfNeeded = reactExports.useCallback(
+    (info: ReturnType<typeof getAppVersionInfo>) => {
+      if (!isWebPlatform || !shouldShowWebUpdateToast()) return;
+      markWebUpdateToastShown(info.latestVersion);
+      toast.info(
+        language === "es"
+          ? `Nueva actualización disponible (v${info.latestVersion})`
+          : language === "en"
+          ? `New update available (v${info.latestVersion})`
+          : language === "fr"
+          ? `Nouvelle mise à jour disponible (v${info.latestVersion})`
+          : `Nouvo mizajou disponib (v${info.latestVersion})`,
+        language === "es"
+          ? "La versión más reciente ya está publicada en GitHub Releases."
+          : language === "en"
+          ? "The latest official release is now live on GitHub Releases."
+          : language === "fr"
+          ? "La dernière version officielle est disponible sur GitHub Releases."
+          : "Dènye vèsyon ofisyèl la disponib sou GitHub Releases.",
+        6000
+      );
+    },
+    [isWebPlatform, language, toast]
+  );
   reactExports.useEffect(() => {
     const unsub = subscribeToAppUpdates((newInfo) => {
       setVersionInfo(newInfo);
       setIsUpdateBannerHidden(isUpdateBannerDismissed());
-      if (shouldPromptUpdateModal()) {
+      if (isWebPlatform) {
+        notifyWebToastIfNeeded(newInfo);
+      } else if (shouldPromptUpdateModal()) {
         setIsUpdateModalOpen(true);
       }
     });
+    // Trigger one automatic, cache-backed GitHub Releases check on startup
+    void syncLatestGitHubRelease().then(() => {
+      if (isWebPlatform) {
+        notifyWebToastIfNeeded(getAppVersionInfo());
+      }
+    });
     return unsub;
-  }, []);
+  }, [isWebPlatform, notifyWebToastIfNeeded]);
   reactExports.useEffect(() => {
-    if (isUpdateModalOpen && !versionInfo.isMandatory) {
+    if (isUpdateModalOpen && !isWebPlatform && !versionInfo.isMandatory) {
       recordUpdatePromptedThisSession(versionInfo.latestVersion);
     }
-  }, [isUpdateModalOpen, versionInfo.isMandatory, versionInfo.latestVersion]);
+  }, [isUpdateModalOpen, isWebPlatform, versionInfo.isMandatory, versionInfo.latestVersion]);
   const handleOpenDeveloperAuth = reactExports.useCallback(() => {
     setIsDevAuthModalOpen(true);
   }, []);
@@ -840,7 +876,6 @@ export function App() {
           ? newSettings.broadcasts
           : [],
       });
-      notifyAppUpdateChanged();
       if (newSettings == null ? void 0 : newSettings.adMob) {
         admobEngine.initialize(newSettings.adMob).catch(() => {
         });
@@ -2325,7 +2360,7 @@ export function App() {
         )) })
       ] });
     })(),
-    versionInfo.hasUpdate && (!isUpdateBannerHidden || versionInfo.isMandatory) && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `${versionInfo.isMandatory ? "bg-gradient-to-r from-rose-600/25 via-amber-500/15 to-rose-600/25 border-b border-rose-500/40 text-rose-100" : "bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-amber-500/20 border-b border-amber-400/30 text-amber-200"} px-4 py-2 text-xs`, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5", children: [
+    !isWebPlatform && versionInfo.hasUpdate && (!isUpdateBannerHidden || versionInfo.isMandatory) && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: `${versionInfo.isMandatory ? "bg-gradient-to-r from-rose-600/25 via-amber-500/15 to-rose-600/25 border-b border-rose-500/40 text-rose-100" : "bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-amber-500/20 border-b border-amber-400/30 text-amber-200"} px-4 py-2 text-xs`, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: `w-2 h-2 rounded-full ${versionInfo.isMandatory ? "bg-rose-400" : "bg-amber-400"} animate-ping shrink-0` }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "font-bold text-white", children: versionInfo.isMandatory

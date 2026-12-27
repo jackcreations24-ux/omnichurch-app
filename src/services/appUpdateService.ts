@@ -8,11 +8,6 @@ import {
   saveToStorage,
   loadFromStorage,
 } from '../utils/storage';
-import {
-  getDeveloperSettings,
-  DEFAULT_DEVELOPER_APP_UPDATE_CONFIG,
-  sanitizeAppUpdateConfig,
-} from '../utils/developerStorage';
 import { APP_BASE_VERSION } from '../version';
 import {
   OFFICIAL_UPDATE_DOWNLOAD_URL,
@@ -22,6 +17,26 @@ import {
 
 export type AppPlatform = 'android' | 'desktop' | 'web';
 export type TargetPlatform = 'all' | AppPlatform;
+export type GitHubReleaseSyncStatus =
+  | 'unconfigured'
+  | 'synced'
+  | 'up_to_date'
+  | 'no_release'
+  | 'error';
+
+export interface GitHubReleaseInfo {
+  tagName: string;
+  version: string;
+  releaseDate: string;
+  htmlUrl: string;
+  notes: string[];
+  isDraft: boolean;
+  isPrerelease: boolean;
+  fetchedAt: number;
+  repo: string;
+  status: GitHubReleaseSyncStatus;
+  errorMessage?: string;
+}
 
 export interface AppVersionInfo {
   currentVersion: string;
@@ -35,6 +50,8 @@ export interface AppVersionInfo {
   isMandatory?: boolean;
   channel?: string;
   targetPlatform?: TargetPlatform;
+  syncStatus: GitHubReleaseSyncStatus;
+  repo: string | null;
 }
 
 export { OFFICIAL_UPDATE_DOWNLOAD_URL, sanitizeHttpsDownloadUrl };
@@ -42,13 +59,32 @@ export { OFFICIAL_UPDATE_DOWNLOAD_URL, sanitizeHttpsDownloadUrl };
 export const CURRENT_APP_VERSION = APP_BASE_VERSION;
 export const LATEST_APP_VERSION = APP_BASE_VERSION;
 
+export const GITHUB_RELEASE_CACHE_KEY = 'omnichurch_github_release_cache_v1';
+export const GITHUB_RELEASE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+export const WEB_TOAST_NOTIFIED_SESSION_KEY = 'omnichurch_web_update_toast_session_v1';
+
 export const UPDATE_DISMISSED_RECORD_KEY = 'omnichurch_update_dismissed_record_v2';
 export const UPDATE_PROMPTED_SESSION_KEY = 'omnichurch_update_prompted_session_v1';
-export const UPDATE_MANDATORY_DISMISSED_SESSION_KEY = 'omnichurch_update_mandatory_dismissed_session_v1';
+export const UPDATE_MANDATORY_DISMISSED_SESSION_KEY =
+  'omnichurch_update_mandatory_dismissed_session_v1';
 export const SESSION_BACKUP_STORAGE_KEY = 'omnichurch_session_preservation_backup_v1';
 
-// Cooldown between non-mandatory update prompts: 3 days
+// Cooldown between non-mandatory update modal prompts on Android/Desktop: 3 days
 export const DISMISSAL_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
+
+const GITHUB_REPO_SLUG_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const DEFAULT_RELEASE_NOTES: Record<Language, string[]> = {
+  ht: ['Nouvo vèsyon ofisyèl pibliye sou GitHub Releases.'],
+  fr: ['Nouvelle version officielle publiée sur GitHub Releases.'],
+  en: ['New official release published on GitHub Releases.'],
+  es: ['Nueva versión oficial publicada en GitHub Releases.'],
+};
+const DEFAULT_RELEASE_NOTICE: Record<Language, string> = {
+  ht: 'Sesyon w, legliz ou ak tout done w yo ap rete an sekirite 100%.',
+  fr: 'Votre session, votre église et toutes vos données restent 100% préservées.',
+  en: 'Your session, active church, and all data remain 100% preserved.',
+  es: 'Su sesión, iglesia activa y todos sus datos permanecen 100% preservados.',
+};
 
 export interface SessionBackupData {
   activeChurchId: string;
@@ -74,6 +110,44 @@ export interface UpdatePromptDecision {
     | 'mandatory'
     | 'prompt_allowed';
   info: AppVersionInfo;
+}
+
+/**
+ * Validates and normalizes a GitHub repository slug (`owner/repo`).
+ * Also accepts full `https://github.com/owner/repo` URLs.
+ */
+export function normalizeGitHubRepoSlug(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let cleaned = raw.trim();
+  if (!cleaned) return null;
+
+  if (/^https?:\/\/github\.com\//i.test(cleaned)) {
+    try {
+      const parsed = new URL(cleaned);
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length < 2) return null;
+      cleaned = `${parts[0]}/${parts[1].replace(/\.git$/i, '')}`;
+    } catch {
+      return null;
+    }
+  } else {
+    cleaned = cleaned.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+  }
+
+  return GITHUB_REPO_SLUG_REGEX.test(cleaned) ? cleaned : null;
+}
+
+/**
+ * Reads the configured GitHub repository slug from `VITE_GITHUB_REPO`.
+ * Returns `null` when unconfigured (no fake repo fallback).
+ */
+export function getConfiguredGitHubRepo(): string | null {
+  try {
+    const envVal = (import.meta as any)?.env?.VITE_GITHUB_REPO;
+    return normalizeGitHubRepoSlug(typeof envVal === 'string' ? envVal : null);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -120,82 +194,24 @@ export function doesUpdateTargetCurrentPlatform(
 }
 
 /**
- * Global update event bus so update changes propagate in real time.
+ * Extracts concise plain-text bullet lines from a GitHub Release markdown body.
+ * Strips HTML tags and markdown syntax safely without rendering raw HTML.
  */
-type UpdateListener = (info: AppVersionInfo) => void;
-const updateListeners: Set<UpdateListener> = new Set();
-
-export function subscribeToAppUpdates(listener: UpdateListener): () => void {
-  updateListeners.add(listener);
-  return () => {
-    updateListeners.delete(listener);
-  };
-}
-
-function notifyUpdateListeners(info: AppVersionInfo): void {
-  updateListeners.forEach((listener) => {
-    try {
-      listener(info);
-    } catch (e) {
-      console.error('Error in app update listener', e);
-    }
-  });
-}
-
-export function notifyAppUpdateChanged(): void {
-  const info = getAppVersionInfo();
-  notifyUpdateListeners(info);
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent('omnichurch_app_update_changed', {
-        detail: info,
-      })
-    );
-  }
-}
-
-/**
- * Returns complete release details strictly compared against the build version (`package.json`).
- * Filters by `targetPlatform` and validates `downloadUrl` as HTTPS.
- */
-export function getAppVersionInfo(overridePlatform?: AppPlatform): AppVersionInfo {
-  let rawDevConfig = DEFAULT_DEVELOPER_APP_UPDATE_CONFIG;
-  try {
-    const devSettings = getDeveloperSettings();
-    if (devSettings && devSettings.appUpdate) {
-      rawDevConfig = devSettings.appUpdate;
-    }
-  } catch {
-    // Fallback to default config
-  }
-
-  const devConfig = sanitizeAppUpdateConfig(rawDevConfig);
-  const currentVersion = APP_BASE_VERSION;
-  const latestVersion = devConfig.latestVersion;
-  const minRequiredVersion = devConfig.minRequiredVersion || APP_BASE_VERSION;
-  const targetPlatform: TargetPlatform = devConfig.targetPlatform || 'all';
-  const matchesPlatform = doesUpdateTargetCurrentPlatform(targetPlatform, overridePlatform);
-
-  const isEnabled = devConfig.enabled !== false;
-  const hasUpdate = isEnabled && matchesPlatform && isVersionNewer(latestVersion, currentVersion);
-  const isMandatory =
-    hasUpdate &&
-    (Boolean(devConfig.isMandatory) || isVersionNewer(minRequiredVersion, currentVersion));
-
-  return {
-    currentVersion,
-    latestVersion,
-    minRequiredVersion,
-    downloadUrl: sanitizeHttpsDownloadUrl(devConfig.downloadUrl),
-    hasUpdate,
-    releaseDate: devConfig.releaseDate || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.releaseDate,
-    highlights: devConfig.highlights || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.highlights,
-    importantNotice:
-      devConfig.importantNotice || DEFAULT_DEVELOPER_APP_UPDATE_CONFIG.importantNotice,
-    isMandatory,
-    channel: devConfig.channel || 'stable',
-    targetPlatform,
-  };
+function extractReleaseNotesLines(rawBody: unknown): string[] {
+  if (typeof rawBody !== 'string' || !rawBody.trim()) return [];
+  return rawBody
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/<[^>]*>/g, '')
+        .replace(/^[\s#>*\-•]+/, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[`*_~]+/g, '')
+        .trim()
+    )
+    .filter((line) => line.length >= 3)
+    .slice(0, 6)
+    .map((line) => (line.length > 220 ? `${line.slice(0, 217)}...` : line));
 }
 
 interface ParsedSemver {
@@ -250,7 +266,6 @@ export function isVersionNewer(latest: string, current: string): boolean {
   if (l.minor !== c.minor) return l.minor > c.minor;
   if (l.patch !== c.patch) return l.patch > c.patch;
 
-  // Same core version: stable release (no prerelease) is newer than any prerelease
   if (l.prerelease.length === 0 && c.prerelease.length > 0) return true;
   if (l.prerelease.length > 0 && c.prerelease.length === 0) return false;
   if (l.prerelease.length === 0 && c.prerelease.length === 0) return false;
@@ -277,50 +292,359 @@ export function isVersionNewer(latest: string, current: string): boolean {
 }
 
 /**
- * Evaluates whether the update modal should open automatically.
- * Mandatory updates ignore the 3-day cooldown, but can be dismissed for the current session
- * with a warning while keeping the top warning banner visible.
+ * Parses a GitHub Releases API `/releases/latest` JSON payload into a validated record.
+ * Strictly ignores drafts, prereleases, and non-SemVer tags.
  */
-export function evaluateUpdatePrompt(options?: {
-  ignoreCooldown?: boolean;
-  overridePlatform?: AppPlatform;
-}): UpdatePromptDecision {
-  const info = getAppVersionInfo(options?.overridePlatform);
+export function parseGitHubReleasePayload(
+  payload: any,
+  repo: string,
+  fetchedAt: number = Date.now()
+): GitHubReleaseInfo | null {
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.draft === true || payload.prerelease === true) return null;
 
-  if (!info.hasUpdate) {
-    return { shouldPrompt: false, reason: 'already_latest', info };
-  }
+  const tagName = typeof payload.tag_name === 'string' ? payload.tag_name.trim() : '';
+  const parsed = parseSemver(tagName);
+  if (!tagName || !parsed) return null;
 
-  if (options?.ignoreCooldown) {
-    return { shouldPrompt: true, reason: 'prompt_allowed', info };
-  }
+  const version = tagName.replace(/^[vV]/, '').split('+')[0];
+  const fallbackReleaseUrl = `https://github.com/${repo}/releases/latest`;
+  const rawHtmlUrl = typeof payload.html_url === 'string' ? payload.html_url : fallbackReleaseUrl;
+  const htmlUrl = sanitizeHttpsDownloadUrl(rawHtmlUrl);
+  const safeUrl =
+    htmlUrl === OFFICIAL_UPDATE_DOWNLOAD_URL && !rawHtmlUrl.includes('omnichurch.download')
+      ? fallbackReleaseUrl
+      : htmlUrl;
 
-  if (info.isMandatory) {
-    try {
-      const dismissedMandatoryVer = sessionStorage.getItem(UPDATE_MANDATORY_DISMISSED_SESSION_KEY);
-      if (dismissedMandatoryVer === info.latestVersion) {
-        return { shouldPrompt: false, reason: 'already_prompted_this_session', info };
-      }
-    } catch {
-      // ignore storage access issues
-    }
-    return { shouldPrompt: true, reason: 'mandatory', info };
-  }
+  const rawDate =
+    typeof payload.published_at === 'string' && payload.published_at.trim()
+      ? payload.published_at.trim().split('T')[0]
+      : '';
+
+  return {
+    tagName,
+    version,
+    releaseDate: rawDate,
+    htmlUrl: safeUrl,
+    notes: extractReleaseNotesLines(payload.body),
+    isDraft: false,
+    isPrerelease: false,
+    fetchedAt,
+    repo,
+    status: isVersionNewer(version, APP_BASE_VERSION) ? 'synced' : 'up_to_date',
+  };
+}
+
+/**
+ * Reads cached GitHub Release info for the given repo slug.
+ */
+export function getCachedGitHubRelease(
+  repo?: string | null,
+  allowStale = false,
+  now = Date.now()
+): GitHubReleaseInfo | null {
+  const targetRepo = repo === undefined ? getConfiguredGitHubRepo() : normalizeGitHubRepoSlug(repo);
+  if (!targetRepo) return null;
 
   try {
-    const promptedThisSession = sessionStorage.getItem(UPDATE_PROMPTED_SESSION_KEY);
-    if (promptedThisSession === info.latestVersion) {
-      return { shouldPrompt: false, reason: 'already_prompted_this_session', info };
+    const raw = localStorage.getItem(GITHUB_RELEASE_CACHE_KEY);
+    if (!raw) return null;
+    const cached = JSON.parse(raw) as GitHubReleaseInfo;
+    if (!cached || cached.repo !== targetRepo) return null;
+    if (!allowStale && now - (Number(cached.fetchedAt) || 0) > GITHUB_RELEASE_CACHE_TTL_MS) {
+      return null;
     }
+    if (cached.status === 'synced' || cached.status === 'up_to_date') {
+      return {
+        ...cached,
+        status: isVersionNewer(cached.version, APP_BASE_VERSION) ? 'synced' : 'up_to_date',
+      };
+    }
+    return cached;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedGitHubRelease(info: GitHubReleaseInfo): void {
+  try {
+    localStorage.setItem(GITHUB_RELEASE_CACHE_KEY, JSON.stringify(info));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearGitHubReleaseCache(): void {
+  try {
+    localStorage.removeItem(GITHUB_RELEASE_CACHE_KEY);
   } catch {
     // ignore
   }
+}
 
-  if (isVersionDismissedInCooldown(info.latestVersion)) {
-    return { shouldPrompt: false, reason: 'dismissed_in_cooldown', info };
+/**
+ * Returns the synchronous snapshot of the latest GitHub Release sync state.
+ */
+export function getGitHubReleaseSyncState(overrideRepo?: string | null): GitHubReleaseInfo {
+  const repo =
+    overrideRepo === undefined ? getConfiguredGitHubRepo() : normalizeGitHubRepoSlug(overrideRepo);
+
+  if (!repo) {
+    return {
+      tagName: '',
+      version: APP_BASE_VERSION,
+      releaseDate: '',
+      htmlUrl: OFFICIAL_UPDATE_DOWNLOAD_URL,
+      notes: [],
+      isDraft: false,
+      isPrerelease: false,
+      fetchedAt: 0,
+      repo: '',
+      status: 'unconfigured',
+    };
   }
 
-  return { shouldPrompt: true, reason: 'prompt_allowed', info };
+  const cached = getCachedGitHubRelease(repo, true);
+  if (cached) return cached;
+
+  return {
+    tagName: '',
+    version: APP_BASE_VERSION,
+    releaseDate: '',
+    htmlUrl: `https://github.com/${repo}/releases/latest`,
+    notes: [],
+    isDraft: false,
+    isPrerelease: false,
+    fetchedAt: 0,
+    repo,
+    status: 'up_to_date',
+  };
+}
+
+let inflightSyncPromise: Promise<GitHubReleaseInfo> | null = null;
+
+/**
+ * Automatically checks the configured GitHub repository's latest published release.
+ * Respects a 30-minute local cache and deduplicates concurrent requests.
+ * Never invents or announces a version when the repo is unconfigured, empty, or unreachable.
+ */
+export async function syncLatestGitHubRelease(options?: {
+  force?: boolean;
+  repo?: string | null;
+  fetchImpl?: typeof fetch;
+  now?: number;
+}): Promise<GitHubReleaseInfo> {
+  const now = options?.now ?? Date.now();
+  const repo =
+    options?.repo === undefined ? getConfiguredGitHubRepo() : normalizeGitHubRepoSlug(options.repo);
+
+  if (!repo) {
+    const unconfigured: GitHubReleaseInfo = {
+      tagName: '',
+      version: APP_BASE_VERSION,
+      releaseDate: '',
+      htmlUrl: OFFICIAL_UPDATE_DOWNLOAD_URL,
+      notes: [],
+      isDraft: false,
+      isPrerelease: false,
+      fetchedAt: now,
+      repo: '',
+      status: 'unconfigured',
+    };
+    notifyAppUpdateChanged();
+    return unconfigured;
+  }
+
+  if (!options?.force) {
+    const freshCache = getCachedGitHubRelease(repo, false, now);
+    if (freshCache) {
+      return freshCache;
+    }
+  }
+
+  if (inflightSyncPromise && !options?.force && !options?.fetchImpl) {
+    return inflightSyncPromise;
+  }
+
+  const fetchFn = options?.fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
+  if (!fetchFn) {
+    return getGitHubReleaseSyncState(repo);
+  }
+
+  const runFetch = async (): Promise<GitHubReleaseInfo> => {
+    const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+    try {
+      const response = await fetchFn(apiUrl, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+        },
+      });
+
+      if (response.status === 404) {
+        const noRelease: GitHubReleaseInfo = {
+          tagName: '',
+          version: APP_BASE_VERSION,
+          releaseDate: '',
+          htmlUrl: `https://github.com/${repo}/releases`,
+          notes: [],
+          isDraft: false,
+          isPrerelease: false,
+          fetchedAt: now,
+          repo,
+          status: 'no_release',
+        };
+        saveCachedGitHubRelease(noRelease);
+        notifyAppUpdateChanged();
+        return noRelease;
+      }
+
+      if (!response.ok) {
+        const errInfo: GitHubReleaseInfo = {
+          tagName: '',
+          version: APP_BASE_VERSION,
+          releaseDate: '',
+          htmlUrl: `https://github.com/${repo}/releases`,
+          notes: [],
+          isDraft: false,
+          isPrerelease: false,
+          fetchedAt: now,
+          repo,
+          status: 'error',
+          errorMessage: `GitHub API HTTP ${response.status}`,
+        };
+        saveCachedGitHubRelease(errInfo);
+        notifyAppUpdateChanged();
+        return errInfo;
+      }
+
+      const payload = await response.json();
+      const parsed = parseGitHubReleasePayload(payload, repo, now);
+      if (!parsed) {
+        const noOfficial: GitHubReleaseInfo = {
+          tagName: '',
+          version: APP_BASE_VERSION,
+          releaseDate: '',
+          htmlUrl: `https://github.com/${repo}/releases`,
+          notes: [],
+          isDraft: false,
+          isPrerelease: false,
+          fetchedAt: now,
+          repo,
+          status: 'no_release',
+        };
+        saveCachedGitHubRelease(noOfficial);
+        notifyAppUpdateChanged();
+        return noOfficial;
+      }
+
+      saveCachedGitHubRelease(parsed);
+      notifyAppUpdateChanged();
+      return parsed;
+    } catch (err: any) {
+      const errInfo: GitHubReleaseInfo = {
+        tagName: '',
+        version: APP_BASE_VERSION,
+        releaseDate: '',
+        htmlUrl: `https://github.com/${repo}/releases`,
+        notes: [],
+        isDraft: false,
+        isPrerelease: false,
+        fetchedAt: now,
+        repo,
+        status: 'error',
+        errorMessage: err?.message || 'Network error',
+      };
+      notifyAppUpdateChanged();
+      return errInfo;
+    } finally {
+      if (!options?.fetchImpl) {
+        inflightSyncPromise = null;
+      }
+    }
+  };
+
+  if (!options?.fetchImpl) {
+    inflightSyncPromise = runFetch();
+    return inflightSyncPromise;
+  }
+
+  return runFetch();
+}
+
+/**
+ * Global update event bus so update changes propagate in real time.
+ */
+type UpdateListener = (info: AppVersionInfo) => void;
+const updateListeners: Set<UpdateListener> = new Set();
+
+export function subscribeToAppUpdates(listener: UpdateListener): () => void {
+  updateListeners.add(listener);
+  return () => {
+    updateListeners.delete(listener);
+  };
+}
+
+function notifyUpdateListeners(info: AppVersionInfo): void {
+  updateListeners.forEach((listener) => {
+    try {
+      listener(info);
+    } catch (e) {
+      console.error('Error in app update listener', e);
+    }
+  });
+}
+
+export function notifyAppUpdateChanged(): void {
+  const info = getAppVersionInfo();
+  notifyUpdateListeners(info);
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent('omnichurch_app_update_changed', {
+        detail: info,
+      })
+    );
+  }
+}
+
+/**
+ * Returns release details strictly derived from the synced GitHub Release vs `package.json`.
+ * Never announces a version from manual Firestore entries.
+ */
+export function getAppVersionInfo(
+  overridePlatform?: AppPlatform,
+  overrideRepo?: string | null
+): AppVersionInfo {
+  const syncState = getGitHubReleaseSyncState(overrideRepo);
+  const currentVersion = APP_BASE_VERSION;
+  const hasSyncedRelease =
+    (syncState.status === 'synced' || syncState.status === 'up_to_date') &&
+    Boolean(syncState.tagName) &&
+    !syncState.isDraft &&
+    !syncState.isPrerelease;
+
+  const latestVersion = hasSyncedRelease ? syncState.version : currentVersion;
+  const hasUpdate = hasSyncedRelease && isVersionNewer(latestVersion, currentVersion);
+  const notes = hasSyncedRelease && syncState.notes.length > 0 ? syncState.notes : null;
+
+  const highlights: Record<Language, string[]> = notes
+    ? { ht: notes, fr: notes, en: notes, es: notes }
+    : DEFAULT_RELEASE_NOTES;
+
+  return {
+    currentVersion,
+    latestVersion,
+    minRequiredVersion: currentVersion,
+    downloadUrl: sanitizeHttpsDownloadUrl(syncState.htmlUrl),
+    hasUpdate,
+    releaseDate: syncState.releaseDate,
+    highlights,
+    importantNotice: DEFAULT_RELEASE_NOTICE,
+    isMandatory: false,
+    channel: 'stable',
+    targetPlatform: 'all',
+    syncStatus: syncState.status,
+    repo: syncState.repo || null,
+  };
 }
 
 function isVersionDismissedInCooldown(version: string): boolean {
@@ -339,24 +663,101 @@ function isVersionDismissedInCooldown(version: string): boolean {
 }
 
 /**
+ * Evaluates whether the full update modal should open automatically.
+ * Web NEVER auto-opens the modal (it uses a lightweight auto-dismissing toast instead).
+ * Android & Desktop open the modal when a newer GitHub Release exists and isn't in cooldown.
+ */
+export function evaluateUpdatePrompt(options?: {
+  ignoreCooldown?: boolean;
+  overridePlatform?: AppPlatform;
+  overrideRepo?: string | null;
+}): UpdatePromptDecision {
+  const activePlatform = options?.overridePlatform ?? detectCurrentPlatform();
+  const info = getAppVersionInfo(activePlatform, options?.overrideRepo);
+
+  if (!info.hasUpdate) {
+    return { shouldPrompt: false, reason: 'already_latest', info };
+  }
+
+  if (activePlatform === 'web' && !options?.ignoreCooldown) {
+    return { shouldPrompt: false, reason: 'platform_mismatch', info };
+  }
+
+  if (options?.ignoreCooldown) {
+    return { shouldPrompt: true, reason: 'prompt_allowed', info };
+  }
+
+  try {
+    const promptedThisSession = sessionStorage.getItem(UPDATE_PROMPTED_SESSION_KEY);
+    if (promptedThisSession === info.latestVersion) {
+      return { shouldPrompt: false, reason: 'already_prompted_this_session', info };
+    }
+  } catch {
+    // ignore
+  }
+
+  if (isVersionDismissedInCooldown(info.latestVersion)) {
+    return { shouldPrompt: false, reason: 'dismissed_in_cooldown', info };
+  }
+
+  return { shouldPrompt: true, reason: 'prompt_allowed', info };
+}
+
+/**
  * Determines if the update modal should open automatically.
  */
 export function shouldPromptUpdateModal(options?: {
   ignoreCooldown?: boolean;
   overridePlatform?: AppPlatform;
+  overrideRepo?: string | null;
 }): boolean {
   return evaluateUpdatePrompt(options).shouldPrompt;
 }
 
 /**
  * Returns true if the top update banner should be hidden.
- * Mandatory updates NEVER hide their compact warning banner.
+ * Web NEVER displays the top update banner.
  */
-export function isUpdateBannerDismissed(overridePlatform?: AppPlatform): boolean {
-  const info = getAppVersionInfo(overridePlatform);
+export function isUpdateBannerDismissed(
+  overridePlatform?: AppPlatform,
+  overrideRepo?: string | null
+): boolean {
+  const activePlatform = overridePlatform ?? detectCurrentPlatform();
+  if (activePlatform === 'web') return true;
+
+  const info = getAppVersionInfo(activePlatform, overrideRepo);
   if (!info.hasUpdate) return true;
   if (info.isMandatory) return false;
   return isVersionDismissedInCooldown(info.latestVersion);
+}
+
+/**
+ * Returns true when Web should display its lightweight auto-dismissing update toast.
+ * Fires once per session per release version.
+ */
+export function shouldShowWebUpdateToast(
+  overridePlatform?: AppPlatform,
+  overrideRepo?: string | null
+): boolean {
+  const activePlatform = overridePlatform ?? detectCurrentPlatform();
+  if (activePlatform !== 'web') return false;
+
+  const info = getAppVersionInfo(activePlatform, overrideRepo);
+  if (!info.hasUpdate) return false;
+
+  try {
+    return sessionStorage.getItem(WEB_TOAST_NOTIFIED_SESSION_KEY) !== info.latestVersion;
+  } catch {
+    return true;
+  }
+}
+
+export function markWebUpdateToastShown(version: string): void {
+  try {
+    sessionStorage.setItem(WEB_TOAST_NOTIFIED_SESSION_KEY, version);
+  } catch {
+    // ignore
+  }
 }
 
 /**
@@ -383,20 +784,12 @@ export function recordUpdatePromptedThisSession(version?: string): void {
 }
 
 /**
- * Dismiss the current update alert:
- * - For non-mandatory updates: starts the 3-day cooldown (hides modal and banner).
- * - For mandatory updates: remembers dismissal for the current session only (modal closes,
- *   while the warning banner remains visible).
+ * Dismiss the current update alert (starts the 3-day cooldown for Android/Desktop).
  */
 export function dismissCurrentUpdate(version?: string): void {
   try {
     const info = getAppVersionInfo();
     const versionToDismiss = version || info.latestVersion;
-
-    if (info.isMandatory) {
-      sessionStorage.setItem(UPDATE_MANDATORY_DISMISSED_SESSION_KEY, versionToDismiss);
-      return;
-    }
 
     const record: UpdateDismissalRecord = {
       version: versionToDismiss,
@@ -410,13 +803,14 @@ export function dismissCurrentUpdate(version?: string): void {
 }
 
 /**
- * Reset dismissed flags so users see the notification again on next check.
+ * Reset dismissed flags so alerts can be shown again on next check.
  */
 export function resetDismissedUpdate(): void {
   try {
     localStorage.removeItem(UPDATE_DISMISSED_RECORD_KEY);
     sessionStorage.removeItem(UPDATE_PROMPTED_SESSION_KEY);
     sessionStorage.removeItem(UPDATE_MANDATORY_DISMISSED_SESSION_KEY);
+    sessionStorage.removeItem(WEB_TOAST_NOTIFIED_SESSION_KEY);
   } catch (err) {
     console.error('Error resetting update dismissal', err);
   }
@@ -469,7 +863,7 @@ export function verifyAndRestoreSessionIntegrity(): void {
 }
 
 /**
- * Safely trigger update download using the validated HTTPS URL.
+ * Safely trigger update download using the validated HTTPS release URL.
  */
 export function executeAppUpdateDownload(customUrl?: string): string {
   preserveSessionBeforeUpdate();

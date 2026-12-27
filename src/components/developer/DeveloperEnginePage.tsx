@@ -20,6 +20,7 @@ import {
 } from '../../utils/developerSyncAudit';
 import { subscribeSyncStatus } from '../../utils/offlineQueue';
 import { APP_BASE_VERSION } from '../../version';
+import { getAppVersionInfo } from '../../services/appUpdateService';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { auth } from '../../lib/firebase';
@@ -601,7 +602,7 @@ export const DeveloperEnginePage = ({
             <Sparkles className="w-4 h-4 text-amber-500" />
             <span>{navCopy.updatesTab}</span>
             <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-950/40 font-mono font-bold text-amber-300">
-              v{settings.appUpdate?.latestVersion || APP_BASE_VERSION}
+              v{getAppVersionInfo().latestVersion || APP_BASE_VERSION}
             </span>
           </button>
 

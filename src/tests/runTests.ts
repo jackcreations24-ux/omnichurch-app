@@ -5658,22 +5658,70 @@ IER-DUP01,Dezyèm Manm,50933334444,CH001
     assert(isLegacyUpdateBroadcast({ id: '3', title: 'Antretyen', message: 'Y', type: 'maintenance', targetChurchId: 'ALL', createdAt: '', active: true, priority: 'urgent' }) === false, 'preserves maintenance broadcast');
   });
 
-  await runTest('doesUpdateTargetCurrentPlatform, optional cooldown dismissal, and mandatory session dismissal + persistent banner work accurately', async () => {
+  await runTest('normalizeGitHubRepoSlug and parseGitHubReleasePayload enforce clean official releases only', async () => {
     const {
-      doesUpdateTargetCurrentPlatform,
+      normalizeGitHubRepoSlug,
+      parseGitHubReleasePayload,
+    } = await import('../services/appUpdateService');
+
+    assert(normalizeGitHubRepoSlug('acme/omnichurch') === 'acme/omnichurch', 'accepts owner/repo slug');
+    assert(
+      normalizeGitHubRepoSlug('https://github.com/acme/omnichurch.git') === 'acme/omnichurch',
+      'extracts owner/repo from GitHub URL'
+    );
+    assert(normalizeGitHubRepoSlug('https://evil.com/acme/omnichurch') === null, 'rejects non-GitHub URL');
+    assert(normalizeGitHubRepoSlug('not-a-repo') === null, 'rejects malformed slug');
+    assert(normalizeGitHubRepoSlug('') === null, 'rejects empty slug');
+
+    assert(
+      parseGitHubReleasePayload({ tag_name: 'v9.9.9', draft: true, prerelease: false }, 'acme/omnichurch') === null,
+      'strictly ignores draft releases'
+    );
+    assert(
+      parseGitHubReleasePayload({ tag_name: 'v9.9.9', draft: false, prerelease: true }, 'acme/omnichurch') === null,
+      'strictly ignores prereleases'
+    );
+    assert(
+      parseGitHubReleasePayload({ tag_name: 'latest-build', draft: false, prerelease: false }, 'acme/omnichurch') === null,
+      'strictly ignores non-SemVer tags'
+    );
+
+    const parsed = parseGitHubReleasePayload(
+      {
+        tag_name: 'v9.2.1',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-27T01:00:00Z',
+        html_url: 'https://github.com/acme/omnichurch/releases/tag/v9.2.1',
+        body: '## Highlights\n- <b>Fast</b> sync\n- Fixed login',
+      },
+      'acme/omnichurch',
+      1000
+    );
+    assert(parsed !== null, 'parses valid official GitHub release');
+    assert(parsed!.version === '9.2.1', 'strips leading v from tag_name');
+    assert(parsed!.releaseDate === '2026-12-27', 'extracts ISO date');
+    assert(parsed!.status === 'synced', 'marks newer version as synced');
+    assert(parsed!.notes.every((n) => !n.includes('<b>')), 'strips HTML tags from release notes');
+    assert(
+      parsed!.htmlUrl === 'https://github.com/acme/omnichurch/releases/tag/v9.2.1',
+      'preserves valid HTTPS GitHub release URL'
+    );
+  });
+
+  await runTest('syncLatestGitHubRelease caches for 30m, Web uses toast only without banner/modal, and Android/Desktop keep modal', async () => {
+    const {
+      syncLatestGitHubRelease,
+      clearGitHubReleaseCache,
       getAppVersionInfo,
       evaluateUpdatePrompt,
       dismissCurrentUpdate,
       isUpdateBannerDismissed,
+      shouldShowWebUpdateToast,
+      markWebUpdateToastShown,
       resetDismissedUpdate,
+      GITHUB_RELEASE_CACHE_TTL_MS,
     } = await import('../services/appUpdateService');
-    const { saveToStorage } = await import('../utils/storage');
-    const { DEFAULT_DEVELOPER_SETTINGS } = await import('../utils/developerStorage');
-
-    assert(doesUpdateTargetCurrentPlatform('all', 'web') === true, 'all matches web');
-    assert(doesUpdateTargetCurrentPlatform('android', 'android') === true, 'android matches android');
-    assert(doesUpdateTargetCurrentPlatform('android', 'desktop') === false, 'android does not match desktop');
-    assert(doesUpdateTargetCurrentPlatform('desktop', 'web') === false, 'desktop does not match web');
 
     const prevWindow = (globalThis as any).window;
     const prevSession = (globalThis as any).sessionStorage;
@@ -5687,62 +5735,90 @@ IER-DUP01,Dezyèm Manm,50933334444,CH001
     };
 
     try {
-      // 1. Optional update targeting android only
+      clearGitHubReleaseCache();
       resetDismissedUpdate();
-      saveToStorage('omnichurch_developer_settings_v1', {
-        ...DEFAULT_DEVELOPER_SETTINGS,
-        appUpdate: {
-          ...DEFAULT_DEVELOPER_SETTINGS.appUpdate!,
-          enabled: true,
-          latestVersion: '9.9.9',
-          minRequiredVersion: '1.0.0',
-          isMandatory: false,
-          targetPlatform: 'android',
-          downloadUrl: 'https://releases.omnichurch.download/android',
-        },
-      });
 
-      assert(getAppVersionInfo('desktop').hasUpdate === false, 'desktop ignores android-only update');
-      assert(getAppVersionInfo('android').hasUpdate === true, 'android detects android-only update');
-      assert(getAppVersionInfo('android').downloadUrl === 'https://releases.omnichurch.download/android', 'returns custom validated HTTPS URL');
+      // 1. Unconfigured repo makes zero network calls and never announces fake updates
+      let fetchCalls = 0;
+      const mockFetch = async () => {
+        fetchCalls += 1;
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v9.9.9',
+            draft: false,
+            prerelease: false,
+            published_at: '2026-12-27T00:00:00Z',
+            html_url: 'https://github.com/acme/omnichurch/releases/tag/v9.9.9',
+            body: '- Real GitHub release note',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      };
 
-      // 2. Dismissing optional update hides both modal AND banner
-      saveToStorage('omnichurch_developer_settings_v1', {
-        ...DEFAULT_DEVELOPER_SETTINGS,
-        appUpdate: {
-          ...DEFAULT_DEVELOPER_SETTINGS.appUpdate!,
-          enabled: true,
-          latestVersion: '9.9.9',
-          minRequiredVersion: '1.0.0',
-          isMandatory: false,
-          targetPlatform: 'all',
-        },
+      const unconf = await syncLatestGitHubRelease({ repo: '', fetchImpl: mockFetch });
+      assert(unconf.status === 'unconfigured', 'empty repo reports unconfigured');
+      assert(fetchCalls === 0, 'unconfigured repo performs zero network requests');
+      assert(getAppVersionInfo('android', '').hasUpdate === false, 'no update announced when unconfigured');
+
+      // 2. Valid GitHub release syncs once and respects 30-minute cache
+      const t0 = 1_700_000_000_000;
+      const synced = await syncLatestGitHubRelease({
+        repo: 'acme/omnichurch',
+        fetchImpl: mockFetch,
+        now: t0,
       });
-      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).shouldPrompt === true, 'optional update prompts initially');
-      assert(isUpdateBannerDismissed('web') === false, 'optional banner visible initially');
+      assert(synced.status === 'synced' && synced.version === '9.9.9', 'syncs newer official release');
+      assert(fetchCalls === 1, 'performs exactly 1 fetch on cache miss');
+
+      const cached = await syncLatestGitHubRelease({
+        repo: 'acme/omnichurch',
+        fetchImpl: mockFetch,
+        now: t0 + GITHUB_RELEASE_CACHE_TTL_MS - 1000,
+      });
+      assert(cached.version === '9.9.9' && fetchCalls === 1, 'reuses 30-minute cache without extra fetch');
+
+      // 3. Web: NO top banner, NO auto-modal, auto-dismiss toast ONCE per session per version
+      assert(isUpdateBannerDismissed('web', 'acme/omnichurch') === true, 'Web never shows top update banner');
+      assert(
+        evaluateUpdatePrompt({ overridePlatform: 'web', overrideRepo: 'acme/omnichurch' }).shouldPrompt === false,
+        'Web never auto-opens blocking modal'
+      );
+      assert(
+        shouldShowWebUpdateToast('web', 'acme/omnichurch') === true,
+        'Web triggers lightweight toast when new release exists'
+      );
+      markWebUpdateToastShown('9.9.9');
+      assert(
+        shouldShowWebUpdateToast('web', 'acme/omnichurch') === false,
+        'Web toast fires only once per session per version'
+      );
+
+      // 4. Android / Desktop: keeps modal + cooldown dismissal
+      assert(
+        evaluateUpdatePrompt({ overridePlatform: 'android', overrideRepo: 'acme/omnichurch' }).shouldPrompt === true,
+        'Android auto-opens update modal for newer GitHub release'
+      );
+      assert(
+        isUpdateBannerDismissed('desktop', 'acme/omnichurch') === false,
+        'Desktop allows update banner when not dismissed'
+      );
       dismissCurrentUpdate('9.9.9');
-      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).shouldPrompt === false, 'optional modal dismissed after close');
-      assert(isUpdateBannerDismissed('web') === true, 'optional banner hidden after close');
+      assert(
+        evaluateUpdatePrompt({ overridePlatform: 'android', overrideRepo: 'acme/omnichurch' }).shouldPrompt === false,
+        'Android modal respects cooldown after dismiss'
+      );
 
-      // 3. Mandatory update: modal can be dismissed for session, warning banner stays ALWAYS visible
-      resetDismissedUpdate();
-      saveToStorage('omnichurch_developer_settings_v1', {
-        ...DEFAULT_DEVELOPER_SETTINGS,
-        appUpdate: {
-          ...DEFAULT_DEVELOPER_SETTINGS.appUpdate!,
-          enabled: true,
-          latestVersion: '9.9.9',
-          minRequiredVersion: '9.9.9',
-          isMandatory: true,
-          targetPlatform: 'all',
-        },
+      // 5. 404 (no published release yet) announces nothing
+      clearGitHubReleaseCache();
+      const notFound = await syncLatestGitHubRelease({
+        repo: 'acme/empty-repo',
+        fetchImpl: async () => new Response('Not Found', { status: 404 }),
+        now: t0,
       });
-      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).reason === 'mandatory', 'mandatory update prompts on fresh session');
-      dismissCurrentUpdate('9.9.9');
-      assert(evaluateUpdatePrompt({ overridePlatform: 'web' }).shouldPrompt === false, 'mandatory modal closes for current session');
-      assert(isUpdateBannerDismissed('web') === false, 'mandatory warning banner remains visible after dismissing modal');
-      assert(evaluateUpdatePrompt({ overridePlatform: 'web', ignoreCooldown: true }).shouldPrompt === true, 'mandatory modal reopens on banner click');
+      assert(notFound.status === 'no_release', '404 maps cleanly to no_release');
+      assert(getAppVersionInfo('android', 'acme/empty-repo').hasUpdate === false, 'no_release never announces an update');
     } finally {
+      clearGitHubReleaseCache();
       resetDismissedUpdate();
       (globalThis as any).sessionStorage = prevSession;
       (globalThis as any).window = prevWindow;
