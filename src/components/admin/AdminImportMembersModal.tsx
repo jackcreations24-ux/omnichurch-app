@@ -57,6 +57,7 @@ export const AdminImportMembersModal: React.FC<AdminImportMembersModalProps> = (
   const [strategy, setStrategy] = useState<MemberImportStrategy>('migrate');
   const [preserveMemberIds, setPreserveMemberIds] = useState<boolean>(true);
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [duplicateFilter, setDuplicateFilter] = useState<'all' | 'new' | 'duplicates'>('all');
   const [selectedIndices, setSelectedIndices] = useState<Record<number, boolean>>({});
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
@@ -65,6 +66,7 @@ export const AdminImportMembersModal: React.FC<AdminImportMembersModalProps> = (
     setFileName('');
     setSelectedIndices({});
     setSearchTerm('');
+    setDuplicateFilter('all');
     setStrategy('migrate');
     setPreserveMemberIds(true);
     setIsProcessing(false);
@@ -118,15 +120,67 @@ export const AdminImportMembersModal: React.FC<AdminImportMembersModalProps> = (
 
   const isAllSelected = selectedCount === membersToPreview.length && membersToPreview.length > 0;
 
+  const rowDuplicateKinds = useMemo(() => {
+    const existingIds = new Set(
+      existingMembers.map((em) => (em.memberId || '').trim().toUpperCase()).filter(Boolean)
+    );
+    const existingEmails = new Set(
+      existingMembers.map((em) => (em.email || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const existingPhones = new Set(
+      existingMembers.map((em) => (em.phone || '').replace(/[^0-9]/g, '')).filter((p) => p.length >= 7)
+    );
+    const seenIdsInFile = new Set<string>();
+    const seenContactsInFile = new Set<string>();
+
+    return membersToPreview.map((m) => {
+      const mid = (m.memberId || '').trim().toUpperCase();
+      const email = (m.email || '').trim().toLowerCase();
+      const phoneDigits = (m.phone || '').replace(/[^0-9]/g, '');
+
+      if (mid && seenIdsInFile.has(mid)) return 'duplicate_in_file' as const;
+      if (mid) seenIdsInFile.add(mid);
+
+      if (mid && existingIds.has(mid)) return 'existing_id' as const;
+      if (
+        (email && existingEmails.has(email)) ||
+        (phoneDigits.length >= 7 && existingPhones.has(phoneDigits))
+      ) {
+        return 'existing_contact' as const;
+      }
+
+      const contactKey = email || (phoneDigits.length >= 7 ? phoneDigits : '');
+      if (contactKey && seenContactsInFile.has(contactKey)) return 'duplicate_in_file' as const;
+      if (contactKey) seenContactsInFile.add(contactKey);
+
+      return 'new' as const;
+    });
+  }, [membersToPreview, existingMembers]);
+
+  const duplicateCount = useMemo(
+    () => rowDuplicateKinds.filter((k) => k !== 'new').length,
+    [rowDuplicateKinds]
+  );
+
+  const handleUncheckDuplicates = () => {
+    setSelectedIndices((prev) => {
+      const next = { ...prev };
+      rowDuplicateKinds.forEach((kind, idx) => {
+        if (kind !== 'new') next[idx] = false;
+      });
+      return next;
+    });
+  };
+
   const filteredPreview = useMemo(() => {
-    if (!searchTerm.trim()) {
-      return membersToPreview.map((m, idx) => ({ m, originalIndex: idx }));
-    }
-    const q = searchTerm.toLowerCase();
+    const q = searchTerm.trim().toLowerCase();
     return membersToPreview
-      .map((m, idx) => ({ m, originalIndex: idx }))
-      .filter(
-        ({ m }) =>
+      .map((m, idx) => ({ m, originalIndex: idx, dupKind: rowDuplicateKinds[idx] }))
+      .filter(({ m, dupKind }) => {
+        if (duplicateFilter === 'new' && dupKind !== 'new') return false;
+        if (duplicateFilter === 'duplicates' && dupKind === 'new') return false;
+        if (!q) return true;
+        return (
           m.fullName?.toLowerCase().includes(q) ||
           m.memberId?.toLowerCase().includes(q) ||
           m.phone?.toLowerCase().includes(q) ||
@@ -134,8 +188,9 @@ export const AdminImportMembersModal: React.FC<AdminImportMembersModalProps> = (
           m.department?.toLowerCase().includes(q) ||
           m.role?.toLowerCase().includes(q) ||
           m.legalDocumentNumber?.toLowerCase().includes(q)
-      );
-  }, [membersToPreview, searchTerm]);
+        );
+      });
+  }, [membersToPreview, searchTerm, duplicateFilter, rowDuplicateKinds]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -951,7 +1006,7 @@ IER-DP7721,David Pierre-Louis,50931223344,Gason,Accueil & Protocole,Pwotokòl,da
 
               {/* SEARCH & SELECT ALL IN PREVIEW */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={toggleSelectAll}
@@ -961,6 +1016,38 @@ IER-DP7721,David Pierre-Louis,50931223344,Gason,Accueil & Protocole,Pwotokòl,da
                       ? tr('Deseleksyone Tout', 'Deseleccionar Todos', 'Tout Désélectionner', 'Unselect All')
                       : tr('Seleksyone Tout', 'Seleccionar Todos', 'Tout Sélectionner', 'Select All')}
                   </button>
+                  <div className="inline-flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-bold">
+                    {(['all', 'new', 'duplicates'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setDuplicateFilter(mode)}
+                        className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                          duplicateFilter === mode
+                            ? mode === 'duplicates'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {mode === 'all'
+                          ? tr('Tout', 'Todos', 'Tous', 'All')
+                          : mode === 'new'
+                          ? tr(`Nouvo (${membersToPreview.length - duplicateCount})`, `Nuevos (${membersToPreview.length - duplicateCount})`, `Nouveaux (${membersToPreview.length - duplicateCount})`, `New (${membersToPreview.length - duplicateCount})`)
+                          : tr(`Doublon (${duplicateCount})`, `Duplicados (${duplicateCount})`, `Doublons (${duplicateCount})`, `Duplicates (${duplicateCount})`)}
+                      </button>
+                    ))}
+                  </div>
+                  {duplicateCount > 0 && (
+                    <button
+                      type="button"
+                      id="btn-uncheck-import-duplicates"
+                      onClick={handleUncheckDuplicates}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      {tr('Deseleksyone Doublon', 'Desmarcar Duplicados', 'Décocher Doublons', 'Uncheck Duplicates')}
+                    </button>
+                  )}
                   <span className="text-xs text-slate-500">
                     {tr(
                       `${filteredPreview.length} sou ${membersToPreview.length} afiche`,
@@ -1016,7 +1103,7 @@ IER-DP7721,David Pierre-Louis,50931223344,Gason,Accueil & Protocole,Pwotokòl,da
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 font-sans">
-                      {filteredPreview.map(({ m, originalIndex }) => {
+                      {filteredPreview.map(({ m, originalIndex, dupKind }) => {
                         const isSelected = selectedIndices[originalIndex] !== false;
                         const willPreserveId = Boolean(m.memberId && preserveMemberIds);
                         return (
@@ -1057,6 +1144,19 @@ IER-DP7721,David Pierre-Louis,50931223344,Gason,Accueil & Protocole,Pwotokòl,da
                                   {m.status === 'inactive' && (
                                     <span className="text-[9px] px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 uppercase">
                                       {tr('Inaktif', 'Inactivo', 'Inactif', 'Inactive')}
+                                    </span>
+                                  )}
+                                  {dupKind === 'new' ? (
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 uppercase">
+                                      {tr('Nouvo', 'Nuevo', 'Nouveau', 'New')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 uppercase">
+                                      {dupKind === 'existing_id'
+                                        ? tr('Doublon ID', 'ID Duplicado', 'ID Doublon', 'Dup ID')
+                                        : dupKind === 'existing_contact'
+                                        ? tr('Doublon Kontak', 'Contacto Dup', 'Contact Dup', 'Dup Contact')
+                                        : tr('Repete nan fichye', 'Dup Archivo', 'Dup Fichier', 'File Dup')}
                                     </span>
                                   )}
                                 </div>

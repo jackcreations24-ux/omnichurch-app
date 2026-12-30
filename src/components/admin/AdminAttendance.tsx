@@ -91,6 +91,7 @@ export const AdminAttendance: React.FC<AdminAttendanceProps> = ({
   // Filters for Absentees
   const [absenteeSearch, setAbsenteeSearch] = useState<string>('');
   const [absenteeDeptFilter, setAbsenteeDeptFilter] = useState<string>('all');
+  const [onlyFollowUpNeeded, setOnlyFollowUpNeeded] = useState<boolean>(false);
 
   // Manual Check-in & Sync
   const [manualCode, setManualCode] = useState<string>('');
@@ -372,9 +373,63 @@ export const AdminAttendance: React.FC<AdminAttendanceProps> = ({
     }
   };
 
+  // Consecutive missed ended services (automated follow-up list for deacons & admins)
+  const consecutiveAbsencesMap = useMemo(() => {
+    const endedWithAttendance = services
+      .filter(
+        (s) =>
+          s.churchId === church.id &&
+          (s.isPermanentlyEnded || isServiceEnded(s)) &&
+          attendanceRecords.some((r) => r.serviceId === s.id)
+      )
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+      .slice(0, 5);
+
+    const streakMap = new Map<string, number>();
+    if (endedWithAttendance.length === 0) return streakMap;
+
+    const presentSetsByService = endedWithAttendance.map((s) => {
+      const set = new Set<string>();
+      attendanceRecords
+        .filter((r) => r.serviceId === s.id)
+        .forEach((r) => {
+          if (r.memberId) set.add(r.memberId.toUpperCase());
+          if (r.memberDbId) set.add(r.memberDbId);
+        });
+      return set;
+    });
+
+    regularMembers.forEach((m) => {
+      let streak = 0;
+      for (const pSet of presentSetsByService) {
+        const attended =
+          (m.memberId && pSet.has(m.memberId.toUpperCase())) ||
+          (m.id && pSet.has(m.id));
+        if (attended) break;
+        streak += 1;
+      }
+      if (m.id) streakMap.set(m.id, streak);
+      if (m.memberId) streakMap.set(m.memberId.toUpperCase(), streak);
+    });
+    return streakMap;
+  }, [services, attendanceRecords, church.id, regularMembers]);
+
+  const followUpCount = rawAbsentees.filter((m) => {
+    const streak =
+      consecutiveAbsencesMap.get(m.id) ??
+      (m.memberId ? consecutiveAbsencesMap.get(m.memberId.toUpperCase()) : 0) ??
+      0;
+    return streak >= 2;
+  }).length;
+
   const filteredAbsentees = rawAbsentees.filter((m) => {
     const matchesDept =
       absenteeDeptFilter === 'all' || m.department === absenteeDeptFilter;
+    const streak =
+      consecutiveAbsencesMap.get(m.id) ??
+      (m.memberId ? consecutiveAbsencesMap.get(m.memberId.toUpperCase()) : 0) ??
+      0;
+    const matchesFollowUp = !onlyFollowUpNeeded || streak >= 2;
     const s = absenteeSearch.trim().toLowerCase();
     const matchesSearch =
       !s ||
@@ -382,7 +437,7 @@ export const AdminAttendance: React.FC<AdminAttendanceProps> = ({
       (m.memberId || '').toLowerCase().includes(s) ||
       (m.phone && (m.phone || '').toLowerCase().includes(s)) ||
       (m.department && (m.department || '').toLowerCase().includes(s));
-    return matchesDept && matchesSearch;
+    return matchesDept && matchesFollowUp && matchesSearch;
   });
 
   // ---------------- EXECUTIVE KPI STATS ----------------
@@ -1644,8 +1699,8 @@ export const AdminAttendance: React.FC<AdminAttendanceProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-4">
-                <div className="flex items-center gap-2">
+              <div className="sm:col-span-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="flex items-center gap-2 flex-1">
                   <Filter className="w-4 h-4 text-slate-400 shrink-0" />
                   <select
                     id="select-filter-absentees-dept"
@@ -1663,6 +1718,24 @@ export const AdminAttendance: React.FC<AdminAttendanceProps> = ({
                     ))}
                   </select>
                 </div>
+                <button
+                  type="button"
+                  id="btn-filter-absentees-followup"
+                  onClick={() => setOnlyFollowUpNeeded((prev) => !prev)}
+                  className={`px-3 py-2.5 rounded-xl text-[11px] font-bold border transition-colors whitespace-nowrap cursor-pointer ${
+                    onlyFollowUpNeeded
+                      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                      : 'bg-[#1E293B] border-slate-700/80 text-slate-300 hover:border-rose-400/40'
+                  }`}
+                >
+                  {isEs
+                    ? `Seguimiento (${followUpCount})`
+                    : isFr
+                    ? `Suivi 2+ (${followUpCount})`
+                    : isEn
+                    ? `Follow-up 2+ (${followUpCount})`
+                    : `Swivi 2+ (${followUpCount})`}
+                </button>
               </div>
             </div>
 
@@ -1714,9 +1787,30 @@ export const AdminAttendance: React.FC<AdminAttendanceProps> = ({
                                 {m.fullName[0]}
                               </div>
                               <div>
-                                <span className="font-bold text-white block">
-                                  {m.fullName}
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-white block">
+                                    {m.fullName}
+                                  </span>
+                                  {(() => {
+                                    const streak =
+                                      consecutiveAbsencesMap.get(m.id) ??
+                                      (m.memberId ? consecutiveAbsencesMap.get(m.memberId.toUpperCase()) : 0) ??
+                                      0;
+                                    if (streak < 2) return null;
+                                    return (
+                                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-bold whitespace-nowrap">
+                                        {streak}x{' '}
+                                        {isEs
+                                          ? 'seguidas'
+                                          : isFr
+                                          ? 'de suite'
+                                          : isEn
+                                          ? 'missed'
+                                          : 'afili'}
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
                                 {m.role && (
                                   <span className="text-[10px] text-slate-500 capitalize">
                                     {m.role}

@@ -86,6 +86,10 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
     linkChurchAdminGoogleAccount,
   } = useAuth();
 
+  const isElectronDesktop =
+    typeof window !== "undefined" &&
+    Boolean((window as any)?.omnichurchPlatform?.isElectron);
+
   // Only expose a specific church context BEFORE auth when resuming an already-authenticated owner's locked session.
   // For fresh Admin Sign-In, NEVER show any public church list, target church name, or another church's admin email.
   const lockedChurch = isAutoLock && church ? church : null;
@@ -1355,8 +1359,22 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
               </div>
             )}
 
-            {/* Biometrics (only if enrolled for user's own church) & Google Sign-In */}
-            <div className="space-y-2.5">
+            {/* Wrapper allows prioritizing Email & Password on Electron desktop without duplicating JSX */}
+            <div className="flex flex-col gap-4">
+              {isElectronDesktop && !canQuickPinUnlock && (
+                <div className="order-0 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200 leading-snug">
+                  {isEs
+                    ? "PC Desktop: use Correo y Contraseña como método principal para una sincronización estable en tiempo real."
+                    : isFr
+                    ? "PC Desktop : utilisez E-mail et Mot de passe en priorité pour une synchronisation temps réel fiable."
+                    : isEn
+                    ? "PC Desktop: Email & Password is the recommended primary sign-in for reliable real-time sync."
+                    : "PC Desktop: sèvi ak Imèl & Modpas kòm koneksyon prensipal pou senkronizasyon an tan reyèl ki pi fyab."}
+                </div>
+              )}
+
+              {/* Biometrics (only if enrolled for user's own church) & Google Sign-In */}
+              <div className={`space-y-2.5 ${isElectronDesktop ? "order-3" : "order-1"}`}>
               {isBiometricSupported && biometricTargetChurch && adminBioRecord && (
                 <div className="space-y-1.5">
                   <button
@@ -1434,7 +1452,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
             </div>
 
             {/* Divider */}
-            <div className="relative flex items-center justify-center">
+            <div className={`relative flex items-center justify-center ${isElectronDesktop ? "order-2" : "order-2"}`}>
               <div className="border-t border-slate-700 w-full" />
               <span className="bg-[#1E293B] px-3 text-[10px] uppercase tracking-widest text-slate-400 font-bold whitespace-nowrap">
                 {canQuickPinUnlock && !preferEmailPasswordInsteadOfPin
@@ -1463,6 +1481,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
             </div>
 
             {/* QUICK PIN UNLOCK vs LEGACY MIGRATION vs EMAIL + PASSWORD LOGIN */}
+            <div className={isElectronDesktop ? "order-1" : "order-3"}>
             {canQuickPinUnlock && !preferEmailPasswordInsteadOfPin ? (
               <form onSubmit={handleQuickPinUnlock} className="space-y-4">
                 <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 flex items-center justify-between gap-2">
@@ -1899,6 +1918,8 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
                 </div>
               </form>
             )}
+            </div>
+            </div>
           </>
         )}
 

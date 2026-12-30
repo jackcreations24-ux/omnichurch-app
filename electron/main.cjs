@@ -267,6 +267,7 @@ async function createWindow() {
     backgroundColor: '#0F172A',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       webSecurity: true,

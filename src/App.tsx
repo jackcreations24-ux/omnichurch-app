@@ -257,11 +257,33 @@ export function App() {
       lastAdminSyncKeyRef.current = "";
       setRealtimeRetryTick((prev) => prev + 1);
     };
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      handleRecoverySignal();
+    };
     window.addEventListener("online", handleRecoverySignal);
     window.addEventListener("firebase_auth_ready", handleRecoverySignal);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    const silentRetryInterval = window.setInterval(() => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      if (!auth.currentUser) return;
+      const cid = getSavedActiveChurchId();
+      if (!cid) return;
+      const hasPending =
+        hasPendingLocalUpload("church", cid) ||
+        getMembersByChurch(cid).some((m2) => hasPendingLocalUpload("member", m2.id));
+      if (hasPending) {
+        setRealtimeRetryTick((prev) => prev + 1);
+      }
+    }, 45000);
     return () => {
       window.removeEventListener("online", handleRecoverySignal);
       window.removeEventListener("firebase_auth_ready", handleRecoverySignal);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.clearInterval(silentRetryInterval);
       if (realtimeRetryTimerRef.current !== null) {
         window.clearTimeout(realtimeRetryTimerRef.current);
         realtimeRetryTimerRef.current = null;

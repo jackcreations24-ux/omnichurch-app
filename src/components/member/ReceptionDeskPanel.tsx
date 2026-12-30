@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -63,6 +63,13 @@ export const ReceptionDeskPanel: React.FC<ReceptionDeskPanelProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'checked_in'>('all');
   const [isSubmittingId, setIsSubmittingId] = useState<string | null>(null);
   const [selectedActiveServiceId, setSelectedActiveServiceId] = useState<string>('');
+  const [kioskMode, setKioskMode] = useState<boolean>(false);
+  const [lastCheckInFeedback, setLastCheckInFeedback] = useState<{
+    status: 'success' | 'duplicate' | 'error';
+    title: string;
+    detail: string;
+  } | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
 
   // Strictly filter to services that are OPEN for attendance AND NOT ended
   const activeOngoingServices = useMemo(() => {
@@ -181,49 +188,60 @@ export const ReceptionDeskPanel: React.FC<ReceptionDeskPanelProps> = ({
         if (method === 'manual') {
           setManualMemberCode('');
         }
-        toast.success(
-          res.isVisitor
-            ? isEs
-              ? 'Visitante Registrado'
-              : isEn
-              ? 'Visitor Checked In'
-              : isFr
-              ? 'Visiteur Enregistré'
-              : 'Prezans Vizitè Anrejistre'
-            : isEs
-            ? 'Asistencia Registrada'
+        const okTitle = res.isVisitor
+          ? isEs
+            ? 'Visitante Registrado'
             : isEn
-            ? 'Attendance Recorded'
+            ? 'Visitor Checked In'
             : isFr
-            ? 'Présence Enregistrée'
-            : 'Prezans Anrejistre',
-          `${res.member?.fullName || cleanCode}${res.homeChurchName ? ` • Vizitè (${res.homeChurchName})` : ''} • ${activeService.title}`
-        );
+            ? 'Visiteur Enregistré'
+            : 'Prezans Vizitè Anrejistre'
+          : isEs
+          ? 'Asistencia Registrada'
+          : isEn
+          ? 'Attendance Recorded'
+          : isFr
+          ? 'Présence Enregistrée'
+          : 'Prezans Anrejistre';
+        const okDetail = `${res.member?.fullName || cleanCode}${res.homeChurchName ? ` • Vizitè (${res.homeChurchName})` : ''} • ${activeService.title}`;
+        setLastCheckInFeedback({ status: 'success', title: okTitle, detail: okDetail });
+        toast.success(okTitle, okDetail);
       } else if (res.duplicate) {
-        toast.warning(
-          isEs
-            ? 'Ya Registrado'
-            : isEn
-            ? 'Already Checked In'
-            : isFr
-            ? 'Déjà Pointé'
-            : 'Deja Anrejistre',
-          res.errorMessage || ''
-        );
+        const dupTitle = isEs
+          ? 'Ya Registrado'
+          : isEn
+          ? 'Already Checked In'
+          : isFr
+          ? 'Déjà Pointé'
+          : 'Deja Anrejistre';
+        setLastCheckInFeedback({
+          status: 'duplicate',
+          title: dupTitle,
+          detail: res.errorMessage || cleanCode,
+        });
+        toast.warning(dupTitle, res.errorMessage || '');
       } else {
-        toast.error(
-          isEs
-            ? 'No se pudo registrar'
-            : isEn
-            ? 'Check-in Denied'
-            : isFr
-            ? 'Pointage Refusé'
-            : 'Prezans Refize',
-          res.errorMessage || ''
-        );
+        const errTitle = isEs
+          ? 'No se pudo registrar'
+          : isEn
+          ? 'Check-in Denied'
+          : isFr
+          ? 'Pointage Refusé'
+          : 'Prezans Refize';
+        setLastCheckInFeedback({
+          status: 'error',
+          title: errTitle,
+          detail: res.errorMessage || cleanCode,
+        });
+        toast.error(errTitle, res.errorMessage || '');
       }
     } finally {
       setIsSubmittingId(null);
+      if (kioskMode) {
+        window.setTimeout(() => {
+          manualInputRef.current?.focus();
+        }, 40);
+      }
     }
   };
 
@@ -426,9 +444,13 @@ export const ReceptionDeskPanel: React.FC<ReceptionDeskPanelProps> = ({
             </div>
           </div>
 
-          {/* MANUAL CHECK-IN BAR */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-3 shadow-lg">
-            <div className="flex items-center justify-between gap-2">
+          {/* MANUAL CHECK-IN BAR & RAPID KIOSK MODE */}
+          <div className={`p-4 sm:p-5 rounded-3xl border space-y-3 shadow-lg transition-colors ${
+            kioskMode
+              ? 'bg-slate-900 border-amber-400/60 shadow-amber-500/10'
+              : 'bg-slate-900/90 border-slate-800'
+          }`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-extrabold text-white">
                 <QrCode className="w-4 h-4 text-amber-400" />
                 <span>
@@ -441,7 +463,58 @@ export const ReceptionDeskPanel: React.FC<ReceptionDeskPanelProps> = ({
                     : 'Make Prezans Rapid pa Member ID oswa Kòd'}
                 </span>
               </div>
+              <button
+                type="button"
+                id="btn-reception-kiosk-mode"
+                onClick={() => {
+                  setKioskMode((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      window.setTimeout(() => manualInputRef.current?.focus(), 40);
+                    }
+                    return next;
+                  });
+                }}
+                className={`px-3 py-1 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                  kioskMode
+                    ? 'bg-amber-400 text-slate-950 border-amber-400'
+                    : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-amber-400/40'
+                }`}
+              >
+                {kioskMode
+                  ? isEs
+                    ? 'Modo Kiosco Activo'
+                    : isEn
+                    ? 'Kiosk Mode ON'
+                    : isFr
+                    ? 'Mode Kiosque Actif'
+                    : 'Mòd Kiosk Aktif'
+                  : isEs
+                  ? 'Activar Modo Kiosco'
+                  : isEn
+                  ? 'Enable Kiosk Mode'
+                  : isFr
+                  ? 'Activer Mode Kiosque'
+                  : 'Aktive Mòd Kiosk'}
+              </button>
             </div>
+
+            {lastCheckInFeedback && (
+              <div
+                className={`px-3.5 py-2.5 rounded-2xl border text-xs flex items-center justify-between gap-2 ${
+                  lastCheckInFeedback.status === 'success'
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                    : lastCheckInFeedback.status === 'duplicate'
+                    ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                    : 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                }`}
+              >
+                <div className="min-w-0">
+                  <span className="font-extrabold mr-2">{lastCheckInFeedback.title}</span>
+                  <span className="opacity-90">{lastCheckInFeedback.detail}</span>
+                </div>
+              </div>
+            )}
 
             <form
               onSubmit={(e) => {
@@ -451,14 +524,24 @@ export const ReceptionDeskPanel: React.FC<ReceptionDeskPanelProps> = ({
               className="flex flex-col sm:flex-row gap-2.5"
             >
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                <Search className={`w-4 h-4 text-slate-400 absolute left-3.5 ${kioskMode ? 'top-4' : 'top-3'}`} />
                 <input
+                  ref={manualInputRef}
                   type="text"
                   id="input-reception-manual-id"
+                  autoFocus={kioskMode}
                   value={manualMemberCode}
                   onChange={(e) => setManualMemberCode(e.target.value)}
                   placeholder={
-                    isEs
+                    kioskMode
+                      ? isEs
+                        ? 'Escanee con lector USB/QR o escriba ID y presione Enter...'
+                        : isEn
+                        ? 'Scan with USB/QR reader or type ID and press Enter...'
+                        : isFr
+                        ? 'Scannez au lecteur USB/QR ou saisissez l’ID + Entrée...'
+                        : 'Eskane ak lektè USB/QR oswa tape ID epi peze Enter...'
+                      : isEs
                       ? 'Ej: CH001-JD4827 o nombre del miembro...'
                       : isEn
                       ? 'e.g. CH001-JD4827 or member full name...'
@@ -466,7 +549,11 @@ export const ReceptionDeskPanel: React.FC<ReceptionDeskPanelProps> = ({
                       ? 'Ex : CH001-JD4827 ou nom du membre...'
                       : 'Eg: CH001-JD4827 oswa non manm nan...'
                   }
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  className={`w-full pl-10 pr-4 rounded-xl bg-slate-950 border text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400 ${
+                    kioskMode
+                      ? 'py-3.5 text-sm font-mono border-amber-400/50'
+                      : 'py-2.5 text-xs border-slate-700'
+                  }`}
                 />
               </div>
               <button

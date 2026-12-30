@@ -20,7 +20,10 @@ import {
   BarChart3,
   LineChart as LineChartIcon,
   CheckCircle2,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { jsPDF } from 'jspdf';
 import { Church, Member, AttendanceRecord, ServiceSession, Language } from '../../types';
 
 interface AdminSundayAttendanceChartProps {
@@ -195,6 +198,97 @@ export const AdminSundayAttendanceChart: React.FC<AdminSundayAttendanceChartProp
     return null;
   };
 
+  const handleExportTrendCsv = () => {
+    const header = [
+      'Date',
+      'Period',
+      'Service',
+      'Present',
+      'Total Members',
+      'Rate (%)',
+      'QR Scans',
+      'Manual Check-ins',
+    ];
+    const escapeCsv = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const rows = sundayData.map((d) =>
+      [
+        d.dateStr,
+        d.label,
+        d.serviceTitle,
+        d.totalPresent,
+        d.totalMembers,
+        d.rate,
+        d.qrScans,
+        d.manualCheckins,
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    const csvContent = '\uFEFF' + [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `attendance_trends_${(church.code || 'church').toLowerCase()}_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportTrendPdf = () => {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    doc.setFontSize(16);
+    doc.setFont('helvetica', 'bold');
+    doc.text(
+      isEs
+        ? 'Evolucion de Asistencia Dominical'
+        : isFr
+        ? 'Evolution des Presences du Dimanche'
+        : isEn
+        ? 'Sunday Attendance Trend Report'
+        : 'Rapo Evolisyon Prezans Dimanch',
+      14,
+      18
+    );
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${church.name} (${church.code || church.id}) — ${new Date().toLocaleDateString()}`, 14, 25);
+    doc.text(
+      `Average / Sunday: ${stats.average} (${stats.avgRate}%)   |   Peak: ${stats.peak}`,
+      14,
+      32
+    );
+
+    let y = 44;
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Date', 14, y);
+    doc.text('Service', 42, y);
+    doc.text('Present', 112, y);
+    doc.text('Rate', 132, y);
+    doc.text('QR', 152, y);
+    doc.text('Manual', 170, y);
+    y += 3;
+    doc.line(14, y, 196, y);
+    y += 6;
+
+    doc.setFont('helvetica', 'normal');
+    sundayData.forEach((d) => {
+      doc.text(d.dateStr, 14, y);
+      doc.text(String(d.serviceTitle).slice(0, 34), 42, y);
+      doc.text(`${d.totalPresent}/${d.totalMembers}`, 112, y);
+      doc.text(`${d.rate}%`, 132, y);
+      doc.text(String(d.qrScans), 152, y);
+      doc.text(String(d.manualCheckins), 170, y);
+      y += 7;
+    });
+
+    doc.save(
+      `attendance_trends_${(church.code || 'church').toLowerCase()}_${new Date().toISOString().split('T')[0]}.pdf`
+    );
+  };
+
   return (
     <div className="bg-[#1E293B] rounded-3xl border border-slate-700/80 p-5 sm:p-6 shadow-xl space-y-5 h-full flex flex-col justify-between">
       {/* HEADER WITH CONTROLS */}
@@ -274,6 +368,27 @@ export const AdminSundayAttendanceChart: React.FC<AdminSundayAttendanceChartProp
               <BarChart3 className="w-4 h-4" />
             </button>
           </div>
+          {/* Export CSV & PDF */}
+          <button
+            type="button"
+            id="btn-export-trend-csv"
+            onClick={handleExportTrendCsv}
+            title={isEs ? 'Exportar CSV' : isFr ? 'Exporter CSV' : isEn ? 'Export CSV' : 'Ekspòte CSV'}
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-700 hover:border-emerald-500/40 text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            id="btn-export-trend-pdf"
+            onClick={handleExportTrendPdf}
+            title={isEs ? 'Exportar PDF' : isFr ? 'Exporter PDF' : isEn ? 'Export PDF' : 'Ekspòte PDF'}
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-700 hover:border-amber-500/40 text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>PDF</span>
+          </button>
         </div>
       </div>
 
